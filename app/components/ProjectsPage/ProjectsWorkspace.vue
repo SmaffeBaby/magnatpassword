@@ -38,6 +38,11 @@ const createOpen = ref(false), name = ref(''), busy = ref(false), error = ref(''
 const currentProject = computed(() => projects.data.value?.find(project => project.id === props.projectId))
 const selectedId = ref(''), selected = computed(() => projects.data.value?.find(project => project.id === selectedId.value))
 const detailsOpen = computed({ get: () => !!selectedId.value, set: (open: boolean) => { if (!open) selectedId.value = '' } })
+const ownershipTransfer = ref<{ projectId: string; revision: number; userId: string; name: string } | null>(null)
+const transferOpen = computed({
+  get: () => !!ownershipTransfer.value,
+  set: (open: boolean) => { if (!open) ownershipTransfer.value = null }
+})
 const person = ref<TeamPerson | null>(null), inviteRole = ref('observer'), editName = ref('')
 const roleOptions = computed(() => (selected.value?.roles ?? [])
   .filter(role => role.id !== 'administrator' || selected.value?.permission === 'owner')
@@ -47,12 +52,19 @@ function canManageMember(member: ProjectMember) {
     && (selected.value.permission === 'owner' || (member.projectRoleId !== 'administrator' && member.userId !== auth.user?.id))
 }
 function memberRoleOptions(project: Project, member: ProjectMember) {
-  if (member.projectRoleId) return roleOptions.value
-  return [{ label: `${projectMemberRoleName(project, member)} · индивидуально`, value: 'individual', disabled: true }, ...roleOptions.value]
+  const options = member.projectRoleId ? [...roleOptions.value] : [
+    { label: `${projectMemberRoleName(project, member)} · индивидуально`, value: 'individual', disabled: true },
+    ...roleOptions.value
+  ]
+  if (canTransferOwnership(project, member)) options.push({ label: 'Владелец…', value: 'transfer-ownership' })
+  return options
+}
+function canTransferOwnership(project: Project, member: ProjectMember) {
+  return project.permission === 'owner' && member.permission !== 'owner' && member.permission !== 'hidden' && member.hasAccess
 }
 watch(selected, project => { editName.value = project?.name ?? '' })
 watch(() => props.projectId, () => { selectedId.value = ''; createOpen.value = false; error.value = '' })
-watch(selectedId, () => { person.value = null; inviteRole.value = 'observer'; error.value = '' })
+watch(selectedId, () => { person.value = null; inviteRole.value = 'observer'; error.value = ''; ownershipTransfer.value = null })
 watch(() => access.data.value?.allowed, allowed => { if (!allowed) { selectedId.value = ''; createOpen.value = false } })
 watch(() => projects.error.value, failure => { if ((failure as any)?.statusCode === 403) access.refetch() })
 async function refresh() { await Promise.all([access.refetch(), projects.refetch()]) }
@@ -93,6 +105,29 @@ function assignRole(userId: string, roleId: string) {
   mutate(() => sharedRequest(`/api/projects/${project.id}/members`, { method: 'PUT', body: { userId, roleId, revision: project.revision } }), () => {
     if (person.value?.id === userId) person.value = null
   })
+}
+function changeMemberRole(member: ProjectMember, roleId: string) {
+  if (roleId !== 'transfer-ownership') {
+    assignRole(member.userId, roleId)
+    return
+  }
+  const project = selected.value
+  if (!project || !canTransferOwnership(project, member) || busy.value) return
+  ownershipTransfer.value = {
+    projectId: project.id,
+    revision: project.revision,
+    userId: member.userId,
+    name: member.fullName || member.email
+  }
+}
+function confirmOwnershipTransfer() {
+  const transfer = ownershipTransfer.value
+  if (!transfer || transfer.projectId !== selectedId.value || busy.value) return
+  transferOpen.value = false
+  mutate(() => sharedRequest(`/api/projects/${transfer.projectId}/ownership`, {
+    method: 'POST',
+    body: { userId: transfer.userId, revision: transfer.revision }
+  }), () => { inviteRole.value = 'observer' })
 }
 function saveRole(role: Omit<ProjectRole, 'id'> & { id?: string }, done: () => void) {
   const project = selected.value
@@ -145,7 +180,7 @@ watch([()=>route.query.create,()=>access.data.value?.allowed],([create,allowed])
           </template>
           </template>
         </template>
-        <div v-else-if="!projects.error.value" class="projects-empty"><UIcon name="i-lucide-folder-lock"/><h1>Проект недоступен</h1><p>Проверьте ссылку или попросите создателя проекта предоставить доступ.</p><UButton to="/projects" label="Все проекты" color="neutral" variant="outline"/></div>
+        <div v-else-if="!projects.error.value" class="projects-empty"><UIcon name="i-lucide-folder-lock"/><h1>Проект недоступен</h1><p>Проверьте ссылку или попросите владельца проекта предоставить доступ.</p><UButton to="/projects" label="Все проекты" color="neutral" variant="outline"/></div>
       </template>
       <ProjectDirectory v-else-if="!projects.error.value" :projects="projects.data.value||[]" @settings="open"/>
       <div v-else-if="!projects.error.value" class="projects-empty"><UIcon name="i-lucide-folder-plus" /><h2>Первый проект начинается здесь</h2><p>Создайте проект, добавьте участников и настройте их права.</p><UButton label="Создать проект" icon="i-lucide-plus" @click="showCreate" /></div>
@@ -166,7 +201,7 @@ watch([()=>route.query.create,()=>access.data.value?.allowed],([create,allowed])
               <div class="project-member-person"><NuxtLink :to="`/team/${member.userId}`" class="project-member-profile">{{ member.fullName || member.email }}</NuxtLink><small>{{ member.email }}<template v-if="member.permission === 'hidden'"> · Доступ закрыт</template></small></div>
               <template v-if="canManageMember(member)">
                 <div class="flex flex-wrap gap-2">
-                  <USelect :model-value="member.projectRoleId ?? 'individual'" :items="memberRoleOptions(selected, member)" :disabled="busy" :aria-label="`Роль ${member.fullName || member.email}`" @update:model-value="value => assignRole(member.userId, String(value))" />
+                  <USelect :model-value="member.projectRoleId ?? 'individual'" :items="memberRoleOptions(selected, member)" :disabled="busy" :aria-label="`Роль ${member.fullName || member.email}`" @update:model-value="value => changeMemberRole(member, String(value))" />
                   <USelect v-if="!member.projectRoleId && selected.permission === 'owner' && member.permission !== 'owner'" :model-value="member.permission" :items="projectPermissionOptions" :disabled="busy" :aria-label="`Права ${member.fullName || member.email}`" @update:model-value="value => setMember(member.userId, value as ProjectPermission)" />
                 </div>
                 <UButton icon="i-lucide-x" color="neutral" variant="ghost" :aria-label="`Убрать участника ${member.fullName || member.email}`" :disabled="busy" @click="removeMember(member.userId)" />
@@ -188,6 +223,15 @@ watch([()=>route.query.create,()=>access.data.value?.allowed],([create,allowed])
           <ProjectMemberSections :project="selected" :busy="busy" @change="(member, sections) => setMember(member.userId, member.permission as ProjectPermission, sections)" />
         </template>
         <UAlert v-else color="neutral" title="Проект больше недоступен" />
+      </template>
+    </UModal>
+    <UModal v-model:open="transferOpen" title="Передать владение проектом" description="Проверьте, кто получит роль владельца.">
+      <template #body>
+        <p v-if="ownershipTransfer"><strong>{{ ownershipTransfer.name }}</strong> получит роль «Владелец». Ваша роль изменится на «Администратор».</p>
+      </template>
+      <template #footer>
+        <UButton label="Отмена" color="neutral" variant="outline" @click="transferOpen = false" />
+        <UButton label="Передать владение" @click="confirmOwnershipTransfer" />
       </template>
     </UModal>
   </section>

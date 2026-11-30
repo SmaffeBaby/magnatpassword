@@ -114,6 +114,39 @@ try {
   await request(editor, `${secondPath}/roles`, 'PUT', { id: role.id, name: role.name, permission: 'viewer', sections: { tasks: 'hidden' }, revision: await secondRevision() })
   assert.equal((await secondProject(viewer)).sectionPermissions.tasks, 'hidden')
   await request(viewer, `/api/kaban?project=${secondId}`, 'GET', undefined, 403)
+
+  const secondBoard = await request(owner, `/api/kaban?project=${secondId}`)
+  const transferPath = `${secondPath}/ownership`
+  const transfer = { userId: viewer.id, revision: await secondRevision() }
+  await request(null, transferPath, 'POST', transfer, 401)
+  await request(outsider, transferPath, 'POST', transfer, 404)
+  await request(editor, transferPath, 'POST', transfer, 403)
+  await request(owner, transferPath, 'POST', { ...transfer, userId: owner.id }, 400)
+  await request(owner, transferPath, 'POST', { ...transfer, userId: outsider.id }, 400)
+  await request(owner, transferPath, 'POST', { ...transfer, revision: transfer.revision - 1 }, 409)
+  assert.ok((await viewer.client.rpc('transfer_project_ownership', {
+    p_actor: owner.id, p_id: secondId, p_revision: transfer.revision, p_target: viewer.id
+  })).error); checks++
+  await request(owner, transferPath, 'POST', transfer)
+  const promoted = await secondProject(viewer)
+  const demoted = await secondProject(owner)
+  assert.equal(promoted.ownerId, viewer.id)
+  assert.equal(promoted.permission, 'owner')
+  assert.equal(promoted.revision, transfer.revision + 1)
+  assert.equal(promoted.members.filter(member => member.permission === 'owner').length, 1)
+  assert.equal(promoted.members.filter(member => member.userId === viewer.id).length, 1)
+  assert.equal(demoted.permission, 'editor')
+  assert.equal(demoted.canManageMembers, true)
+  assert.equal(promoted.members.find(member => member.userId === owner.id).projectRoleId, 'administrator')
+  await request(owner, transferPath, 'POST', { userId: editor.id, revision: promoted.revision }, 403)
+  const transferredBoard = await request(viewer, `/api/kaban?project=${secondId}`)
+  assert.equal(transferredBoard.board.id, secondBoard.board.id)
+  assert.equal(transferredBoard.canManage, true)
+  assert.equal((await request(owner, `/api/kaban?project=${secondId}`)).canManage, false)
+  await request(viewer, transferPath, 'POST', { userId: owner.id, revision: promoted.revision })
+  assert.equal((await secondProject(owner)).permission, 'owner')
+  assert.equal((await secondProject(viewer)).members.find(member => member.userId === viewer.id).projectRoleId, 'administrator')
+
   await request(viewer, `/api/projects/${id}`, 'PUT', { name: 'Denied', revision: current.revision }, 403)
   await request(viewer, `/api/projects/${id}/members`, 'PUT', { userId: viewer.id, permission: 'editor', revision: current.revision }, 403)
   await request(editor, `/api/projects/${id}/members`, 'PUT', { userId: viewer.id, permission: 'hidden', revision: current.revision }, 403)

@@ -3,6 +3,7 @@ import PersonAvatar from '~/components/Shared/PersonAvatar.vue'
 import ProjectOverviewMetrics from './ProjectOverviewMetrics.vue'
 import ProjectCounterparties from './ProjectCounterparties.vue'
 import { projectStages, dashboardBlocks } from '~~/shared/utils/project-dashboard'
+import { projectMemberRoleName } from '~~/shared/utils/project-permissions'
 import { timelineLabel, type TrackedStage } from '~~/shared/utils/project-timeline'
 import type { Project } from '~~/shared/types/projects'
 
@@ -12,7 +13,7 @@ const visibleBlocks = computed(() => blocks.value.filter(block => block.visible)
 const timeline = useProjectTimeline(() => props.project.id)
 const stageProgress = (key: string) => timeline.data.value?.stages[key as TrackedStage]
 const dueLabel = (date: string) => date ? date.split('-').reverse().join('.') : 'Без срока'
-const labels = { owner: 'Создатель', viewer: 'Просмотр', editor: 'Редактирование', hidden: 'Не показывать' }
+const labels = { owner: 'Владелец', viewer: 'Просмотр', editor: 'Редактирование', hidden: 'Не показывать' }
 const projectDate = (value: string) => new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeZone: 'Europe/Moscow' }).format(new Date(value))
 </script>
 
@@ -32,7 +33,7 @@ const projectDate = (value: string) => new Intl.DateTimeFormat('ru-RU', { dateSt
         </template>
         <ProjectCounterparties v-else-if="block.key === 'counterparties'" :key="project.id+'-counterparties'" :project="project"/>
         <ProjectCounterparties v-else-if="block.key === 'legal-entities'" :key="project.id+'-legal-entities'" :project="project" own-only/>
-        <section v-else-if="block.key === 'members'" class="project-page-members" aria-label="Участники проекта"><div class="project-page-section-heading"><h2>Участники проекта</h2><span>{{ project.members.length }}</span></div><div class="project-members"><div v-for="member in project.members" :key="member.userId" class="project-member"><PersonAvatar :name="member.fullName || member.email"/><div class="project-member-person"><NuxtLink :to="`/team/${member.userId}`" class="project-member-profile">{{ member.fullName || member.email }}</NuxtLink><small>{{ member.email }}</small><small v-if="!member.hasAccess">Доступ к разделу отозван администратором</small></div><span class="project-member-role">{{ labels[member.permission] }}</span></div></div></section>
+        <section v-else-if="block.key === 'members'" class="project-page-members" aria-label="Участники проекта"><div class="project-page-section-heading"><h2>Участники проекта</h2><span>{{ project.members.length }}</span></div><div class="project-members"><div v-for="member in project.members" :key="member.userId" class="project-member"><PersonAvatar :name="member.fullName || member.email"/><div class="project-member-person"><NuxtLink :to="`/team/${member.userId}`" class="project-member-profile">{{ member.fullName || member.email }}</NuxtLink><small>{{ member.email }}</small><small v-if="!member.hasAccess">Доступ к разделу отозван администратором</small></div><span class="project-member-role">{{ member.permission === 'hidden' ? labels.hidden : member.projectRoleId || member.permission === 'owner' ? projectMemberRoleName(project, member) : labels[member.permission] }}</span></div></div></section>
     </section>
   </div>
   <div v-else class="dashboard-empty"><UIcon name="i-lucide-layout-dashboard"/><h2>На странице пока нет блоков</h2><p>Нажмите «Настроить вид», чтобы выбрать нужную информацию.<br>Все разделы проекта доступны в боковом меню.</p></div>
