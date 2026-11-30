@@ -2,11 +2,24 @@ import {assertNewCardAccess,loadCategoryAccess,canAccessCategoryEntry} from '../
 import {entryCategoryIds} from '../../../shared/utils/credentials'
 import {randomUUID} from 'node:crypto'
 import {sealSharedVault} from '../../utils/shared-crypto'
+import type {SubscriptionPayment} from '../../../shared/types/subscriptions'
 export default defineEventHandler(async event=>{
  const base=await requireSharedUser(event),context={...base,access:await loadCategoryAccess(base,event)},body=await sharedBody(event,cardInputSchema),id=randomUUID()
  if(!body.origin)assertNewCardAccess(body.entry,[...new Set(body.vaultIds??[])],context.access)
  else if(body.origin.vaultId==='personal')assertNewCardAccess(body.entry,[...new Set(body.vaultIds??[])],context.access)
- const payload:Record<string,unknown>={encryptedData:sealCard(event,id,body.entry,[]),vaultIds:[...new Set(body.vaultIds??[])]}
+ const {entry}=body,field=entry.financeSubscription
+ const payments:SubscriptionPayment[]=[]
+ if(!body.origin&&field){
+  const sub=field.subscription,periodFrom=sub.paidFrom??sub.startsOn
+  if(periodFrom>=sub.startsOn&&sub.paidUntil>periodFrom){
+   payments.push({
+    id:randomUUID(),entryId:entry.id,fieldId:field.id,service:entry.title,label:field.label,
+    amount:sub.price,currency:sub.currency,paidAt:new Date(`${periodFrom}T12:00:00+03:00`).toISOString(),
+    periodFrom,periodUntil:sub.paidUntil
+   })
+  }
+ }
+ const payload:Record<string,unknown>={encryptedData:sealCard(event,id,entry,payments),vaultIds:[...new Set(body.vaultIds??[])]}
  if(body.origin){
   let original,revision:number,encrypted
   if(body.origin.vaultId==='personal'){
