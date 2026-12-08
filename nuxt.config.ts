@@ -8,6 +8,7 @@ const native = process.env.MAGNAT_NATIVE === '1'
 const nativeBuildRoot = process.env.MAGNAT_NATIVE_BUILD_ROOT
 const webBuildRoot = !native && process.env.MAGNAT_WEB_BUILD_ROOT
 const swaggerAssetsURL = '/docs/assets'
+const dockerDev = process.env.MAGNAT_DOCKER_DEV === '1'
 
 async function copySwaggerAssets(dir: string) {
   const source = fileURLToPath(new URL('./node_modules/swagger-ui-dist/', import.meta.url))
@@ -43,6 +44,9 @@ export default defineNuxtConfig({
       await copySwaggerAssets(dir)
       nitroConfig.publicAssets ??= []
       nitroConfig.publicAssets.push({ dir, baseURL: swaggerAssetsURL, maxAge: 0 })
+      if (dockerDev) {
+        nitroConfig.publicAssets.push({ dir: '/opt/magnat/editors', baseURL: '/editors', maxAge: 0 })
+      }
     },
     async 'nitro:build:public-assets'(nitro) {
       if (!native) await copySwaggerAssets(resolve(nitro.options.output.publicDir, `.${swaggerAssetsURL}`))
@@ -110,7 +114,15 @@ export default defineNuxtConfig({
     rateLimiter: { tokensPerInterval: 300, interval: 300000, driver: { name: 'lruCache' } }
   },
   content: { experimental: { sqliteConnector: 'native' } },
-  vite: { plugins: [tailwindcss()], ...(native ? { clearScreen: false, server: { strictPort: true }, envPrefix: ['VITE_', 'TAURI_'] } : {}) },
-  ignore: ['**/src-tauri/**'],
+  vite: {
+    plugins: [tailwindcss()],
+    ...(native ? { clearScreen: false, server: { strictPort: true }, envPrefix: ['VITE_', 'TAURI_'] } : {}),
+    ...(dockerDev ? {
+      warmupEntry: false,
+      optimizeDeps: { noDiscovery: true, include: ['qrcode'] },
+      server: { watch: { ignored: ['**/public/editors/**'] } },
+    } : {})
+  },
+  ignore: ['**/src-tauri/**', ...(dockerDev ? ['**/public/editors/**'] : [])],
   i18n: { defaultLocale: 'ru', detectBrowserLanguage: false, strategy: 'no_prefix', locales: [{ code: 'ru', name: 'RU', language: 'ru-RU' }, { code: 'en', name: 'EN', language: 'en-US' }], vueI18n: './i18n.config.ts' }
 })

@@ -1,0 +1,26 @@
+# Use after the local HTTPS Compose file.
+services:
+  app:
+    image: magnat-password-app-dev
+    build:
+      target: development
+    environment:
+      MAGNAT_DOCKER_DEV: '1'
+      NODE_ENV: development
+      NODE_OPTIONS: --max-old-space-size=1536
+      RAYON_NUM_THREADS: '2'
+    healthcheck:
+      start_period: 90s
+      start_interval: 5s
+    volumes:
+      - ./app:/app/app:ro
+      - ./server:/app/server:ro
+      - ./shared:/app/shared:ro
+      - ./i18n:/app/i18n:ro
+      - ./modules:/app/modules:ro
+      - ./public:/app/public:ro
+      - ./scripts:/app/scripts:ro
+      - ./.gitignore:/app/.gitignore:ro
+      - ./nuxt.config.ts:/app/nuxt.config.ts:ro
+      - ./content.config.ts:/app/content.config.ts:ro
+      - ./tsconfig.json:/app/tsconfig.json:ro

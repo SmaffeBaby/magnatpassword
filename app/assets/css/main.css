@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "#vetro/breakpoints.css";
 @import "@nuxt/ui";
+@source not "../../../public/editors";
 
 @theme static {
   --color-magnat-50: #fdf3f4;
