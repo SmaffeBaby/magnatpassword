@@ -238,7 +238,13 @@ export function useKaban(projectId:()=>string|undefined=()=>undefined, {embedded
   if(workspaceId.value==='all'){const split=id.indexOf(':');if(split<0)return false;const selectedBoard=id.slice(0,split);if(boardId!==selectedBoard)return false;localId=id.slice(split+1);board=workspaces.value.find(item=>item.board.id===boardId)||null}
   return ids.includes(localId)||!!board?.categories.some(category=>category.parentId===localId&&ids.includes(category.id))
  }
- const matchesSearch=(task:KabanTask)=>`${task.title} ${task.description} ${task.blocks?.map(block=>block.title+('value' in block?' '+block.value:'')).join(' ')||''}`.toLowerCase().includes(search.value.trim().toLowerCase())
+ const searchText = computed(() => search.value.trim().toLowerCase())
+ const matchesSearch = (task: KabanTask) => {
+  const query = searchText.value
+  if (!query) return true
+  const blocks = task.blocks?.map(block => block.title + ('value' in block ? ' ' + block.value : '')).join(' ') ?? ''
+  return `${task.title} ${task.description} ${blocks}`.toLowerCase().includes(query)
+ }
  const planningTasks=computed(()=>displayData.value?.tasks.filter(task=>!task.archived&&matchesSearch(task))??[])
  const tasks=computed(()=>displayData.value?.tasks.filter(task=>task.archived===(view.value==='closed')&&(view.value!=='closed'||kabanClosedInRange(task.closedAt,closedFrom.value,closedUntil.value))&&(selectedCategory.value==='all'||categoryContains(selectedCategory.value,task.categoryIds,task.boardId))&&(!onlyMine.value||task.creatorId===auth.user?.id||task.participantIds.includes(auth.user?.id??''))&&(!onlyOverdue.value||kabanOverdue(task,displayData.value?.board.stages.find(stage=>stage.id===task.stageId)?.done))&&matchesSearch(task)).map(task=>{const category=selectedCategory.value==='all'?undefined:(workspaceId.value==='all'?selectedCategory.value.slice(selectedCategory.value.indexOf(':')+1):selectedCategory.value);return category?{...task,stageId:kabanTaskStage(task,kabanTaskScope(workspaces.value.find(w=>w.board.id===task.boardId)||data.value,task.categoryIds,category))}:task})??[])
  const closedTasks=computed(()=>[...tasks.value].sort((a,b)=>(b.closedAt||'').localeCompare(a.closedAt||'')))

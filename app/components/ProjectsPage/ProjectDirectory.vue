@@ -19,9 +19,23 @@ const sortOptions = [
   { value: 'updated-asc', label: 'Обновление · сначала старые', field: 'updatedAt', direction: 1 }
 ] satisfies { value: string; label: string; field: 'createdAt' | 'updatedAt'; direction: number }[]
 const activeSort = computed(() => sortOptions.find(option => option.value === sort.value) ?? defaultSort)
-const creationYear = (project: Project) => new Date(project.createdAt).getFullYear()
+const folderNames = computed(() => new Map(folders.data.value?.map(folder => [folder.id, folder.name])))
+const statusLabels = new Map(projectStatuses.map(status => [status.value, status.label]))
+const directoryRows = computed(() => props.projects.map(project => {
+  const ownerName = project.members.find(member => member.userId === project.ownerId)?.fullName ?? ''
+  const createdAt = new Date(project.createdAt)
+  return {
+    project,
+    ownerName,
+    searchableText: `${project.name} ${ownerName}`.toLowerCase(),
+    status: projectProfile(project).status,
+    year: createdAt.getFullYear(),
+    createdAt: createdAt.getTime(),
+    updatedAt: Date.parse(project.updatedAt)
+  }
+}))
 const yearOptions = computed(() => {
-  const years = [...new Set(props.projects.map(creationYear).filter(Number.isFinite))].sort((a, b) => b - a)
+  const years = [...new Set(directoryRows.value.map(row => row.year).filter(Number.isFinite))].sort((a, b) => b - a)
   return [
     { type: 'label' as const, label: 'Год создания' },
     { label: 'Все годы', value: 'all' },
@@ -38,14 +52,14 @@ const rows = computed(() => {
   const query = search.value.toLowerCase().trim()
   const { field, direction } = activeSort.value
   const selectedYear = activeYear.value
-  return props.projects.filter(p =>
-    Boolean(p.profile?.archived) === archived.value &&
-    (!favorites.value || p.favorite) &&
-    (folder.value === 'all' || (p.folderId || 'root') === folder.value) &&
-    (status.value === 'all' || projectProfile(p).status === status.value) &&
-    (selectedYear === 'all' || creationYear(p) === Number(selectedYear)) &&
-    `${p.name} ${p.members.find(m => m.userId === p.ownerId)?.fullName ?? ''}`.toLowerCase().includes(query)
-  ).sort((a, b) => direction * (Date.parse(a[field]) - Date.parse(b[field])))
+  return directoryRows.value.filter(({ project, status: projectStatus, year, searchableText }) =>
+    Boolean(project.profile?.archived) === archived.value &&
+    (!favorites.value || project.favorite) &&
+    (folder.value === 'all' || (project.folderId || 'root') === folder.value) &&
+    (status.value === 'all' || projectStatus === status.value) &&
+    (selectedYear === 'all' || year === Number(selectedYear)) &&
+    searchableText.includes(query)
+  ).sort((a, b) => direction * (a[field] - b[field]))
 })
 async function run(fn:()=>Promise<unknown>){if(busy.value)return;busy.value=true;error.value='';try{await fn();await Promise.all([client.invalidateQueries({queryKey:['account',auth.user?.id,'projects']}),folders.refetch()]);target.value=null;folderOpen.value=false;folderName.value=''}catch(e:any){error.value=e?.data?.message||'Не удалось сохранить';}finally{busy.value=false}}
 function choose(p:Project,value:string){if(value==='rename'){emit('settings',p);return}target.value=p;action.value=value;folderTarget.value=p.folderId||'root';error.value=''}
@@ -80,12 +94,12 @@ const titles:Record<string,string>={move:'Перенести в папку',dupl
   </div>
   <UAlert v-if="error" color="error" :description="error"/><UAlert v-if="folders.error.value" color="error" title="Не удалось загрузить папки" :actions="[{label:'Повторить',onClick:()=>folders.refetch()}]"/>
   <div class="project-cards" :class="{'as-list':view==='list'}">
-    <article v-for="p in rows" :key="p.id">
+    <article v-for="{ project: p, ownerName, status: projectStatus } in rows" :key="p.id">
       <NuxtLink :to="`/projects/${p.id}`">
         <img v-if="p.profile?.avatar" :src="p.profile.avatar" alt=""/>
         <UIcon v-else name="i-lucide-folder-kanban"/>
-        <div class="project-name"><h2>{{p.favorite?'★ ':''}}{{p.name}}</h2><small>{{folders.data.value?.find(f=>f.id===p.folderId)?.name||'Без папки'}}</small></div>
-        <UBadge color="neutral" variant="soft">{{projectStatuses.find(s=>s.value===projectProfile(p).status)?.label}}</UBadge>
+        <div class="project-name"><h2>{{p.favorite?'★ ':''}}{{p.name}}</h2><small>{{folderNames.get(p.folderId ?? '') || 'Без папки'}}</small></div>
+        <UBadge color="neutral" variant="soft">{{statusLabels.get(projectStatus)}}</UBadge>
         <div>
           <small>{{ activeSort.field === 'createdAt' ? 'Создан' : 'Обновлён' }}</small>
           <time :datetime="p[activeSort.field]">{{ date(p[activeSort.field]) }}</time>
@@ -94,7 +108,7 @@ const titles:Record<string,string>={move:'Перенести в папку',dupl
             <time :datetime="p.profile.startOn">{{ date(p.profile.startOn + 'T12:00:00') }}</time>
           </template>
         </div>
-        <div><small>Владелец</small><span>{{p.members.find(m=>m.userId===p.ownerId)?.fullName||'—'}}</span></div>
+        <div><small>Владелец</small><span>{{ownerName || '—'}}</span></div>
       </NuxtLink>
       <UDropdownMenu :items="[{label:'Переименовать',icon:'i-lucide-pencil',disabled:p.permission==='viewer',onSelect:()=>choose(p,'rename')},{label:'Дублировать',icon:'i-lucide-copy',onSelect:()=>choose(p,'duplicate')},{label:'Перенести в папку',icon:'i-lucide-folder-input',onSelect:()=>choose(p,'move')},{label:archived?'Восстановить из архива':'В архив',icon:'i-lucide-archive',disabled:p.permission!=='owner',onSelect:()=>choose(p,'archive')},{label:'Удалить',icon:'i-lucide-trash',color:'error',disabled:p.permission!=='owner',onSelect:()=>choose(p,'delete')}]"><UButton icon="i-lucide-ellipsis" color="neutral" variant="ghost" :aria-label="`Настройки проекта ${p.name}`"/></UDropdownMenu>
     </article>
