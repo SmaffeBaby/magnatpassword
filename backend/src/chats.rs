@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use axum::{
     Json, Router,
+    body::Bytes,
     extract::{DefaultBodyLimit, Multipart, Path, Query, State, multipart::MultipartRejection},
     http::StatusCode,
     response::{IntoResponse, Response},
@@ -25,6 +26,7 @@ pub(crate) fn routes() -> Router<App> {
     Router::new()
         .merge(crate::chat_messages::routes())
         .route("/api/chats", get(directory))
+        .route("/api/chats/forward", post(crate::chat_forward::send))
         .route("/api/chats/direct", post(direct))
         .route("/api/chats/people", get(team::chat_directory))
         .route("/api/chats/task-sources", get(task_sources))
@@ -42,6 +44,10 @@ pub(crate) fn routes() -> Router<App> {
         .route(
             "/api/projects/{id}/chats/{chat}/participants",
             get(participants),
+        )
+        .route(
+            "/api/projects/{id}/chats/{chat}/files/from-project",
+            post(from_project),
         )
         .route(
             "/api/projects/{id}/chats/{chat}/header",
@@ -75,7 +81,7 @@ pub(crate) fn routes() -> Router<App> {
         )
 }
 
-fn error(message: &str) -> Error {
+pub(crate) fn error(message: &str) -> Error {
     let known = [
         (
             "REVISION_CONFLICT",
@@ -182,7 +188,7 @@ fn project_id(project: &str) -> ApiResult<&str> {
         docs::project_id(project)
     }
 }
-fn project_arg(project: &str) -> Option<&str> {
+pub(crate) fn project_arg(project: &str) -> Option<&str> {
     (project != "personal").then_some(project)
 }
 
@@ -747,13 +753,120 @@ async fn upload(
         size: form.bytes.len(),
         media_type: form.media_type,
     };
+    let result = store_file(
+        &app,
+        user.id,
+        &scope,
+        &metadata,
+        form.bytes,
+        if copy {
+            FileOrigin::SaveToDocuments(folder)
+        } else {
+            FileOrigin::Upload
+        },
+    )
+    .await?;
+    docs::cleanup(&app).await;
+    Ok(Json(file_meta(
+        metadata,
+        &result.id,
+        result.document_id,
+        1,
+        true,
+    )))
+}
+
+pub(crate) struct SavedFile {
+    pub(crate) id: String,
+    document_id: Option<String>,
+}
+
+pub(crate) async fn copy_attachment(
+    app: &App,
+    actor: Uuid,
+    source: &Scope,
+    target: &Scope,
+    id: &str,
+) -> ApiResult<SavedFile> {
+    let file = stored_file(app, actor, source, file_id(id)?).await?;
+    let metadata = app.open(file.encrypted_data, &source.file_context(id), 1)?;
+    let bytes = docs::collected(
+        docs::fetch_file(app, &file.path)
+            .await
+            .map_err(|_| Error(StatusCode::NOT_FOUND, "Вложение недоступно"))?,
+    )
+    .await?;
+    store_file(app, actor, target, &metadata, bytes, FileOrigin::Upload).await
+}
+
+enum FileOrigin<'a> {
+    Upload,
+    SaveToDocuments(Option<&'a str>),
+    ProjectDocument(&'a str, i64),
+}
+
+async fn from_project(
+    State(app): State<App>,
+    user: Account,
+    Path(path): Path<(String, String)>,
+    body: Body,
+) -> ApiResult<Json<Value>> {
+    let scope = Scope::check(&app, user.id, path).await?;
+    let input = vd::request(
+        payload(body)?,
+        &[("fileId", vd::uuid), ("revision", vd::revision)],
+        &[],
+    )?;
+    let id = input["fileId"].as_str().ok_or_else(Error::invalid)?;
+    let row = docs::one(&app, user.id, docs::project_id(&scope.project)?, id).await?;
+    if row.revision != crate::vaults::rev(&input["revision"]) {
+        return Err(Error(
+            StatusCode::CONFLICT,
+            "Документ изменился. Обновите список.",
+        ));
+    }
+    let metadata = row.metadata(&app, &scope.project)?;
+    let bytes = docs::collected(docs::fetch_file(&app, &row.path).await?).await?;
+    if bytes.is_empty() {
+        return Err(Error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "Выберите непустой файл до 20 МБ",
+        ));
+    }
+    let result = store_file(
+        &app,
+        user.id,
+        &scope,
+        &metadata,
+        bytes,
+        FileOrigin::ProjectDocument(id, row.revision),
+    )
+    .await?;
+    docs::cleanup(&app).await;
+    Ok(Json(file_meta(
+        metadata,
+        &result.id,
+        result.document_id,
+        1,
+        true,
+    )))
+}
+
+async fn store_file(
+    app: &App,
+    actor: Uuid,
+    scope: &Scope,
+    metadata: &docs::Metadata,
+    bytes: Bytes,
+    origin: FileOrigin<'_>,
+) -> ApiResult<SavedFile> {
     let id = Uuid::new_v4().to_string();
-    let encrypted = app.seal(&metadata, &scope.file_context(&id), 1)?;
-    let document = if copy {
+    let encrypted = app.seal(metadata, &scope.file_context(&id), 1)?;
+    let document = if let FileOrigin::SaveToDocuments(folder) = origin {
         let id = Uuid::new_v4().to_string();
         let path = format!("{}/{id}/{}", scope.project, Uuid::new_v4());
         let sealed = app.seal(
-            &metadata,
+            metadata,
             &format!("project-document:{}:{id}", scope.project),
             1,
         )?;
@@ -770,33 +883,32 @@ async fn upload(
         scope.chat,
         Uuid::new_v4()
     );
-    docs::put_file(&app, &path, form.bytes.clone()).await?;
+    docs::put_file(app, &path, bytes.clone()).await?;
     if let Some((copy, _)) = &document
-        && let Err(failure) = docs::put_file(&app, copy, form.bytes).await
+        && let Err(failure) = docs::put_file(app, copy, bytes).await
     {
-        docs::discard(&app, &[&path, copy]).await;
+        docs::discard(app, &[&path, copy]).await;
         return Err(failure);
     }
-    let result=postgrest::rpc(&app,"project_chat_file_add",scope.args(json!({
-        "p_actor":user.id,"p_file":id,"p_data":encrypted,"p_path":path,"p_document":document.as_ref().map(|(_,value)|value),"p_source":null
+    let source = if let FileOrigin::ProjectDocument(file, revision) = origin {
+        json!({"id":file,"revision":revision})
+    } else {
+        Value::Null
+    };
+    let result=postgrest::rpc(app,"project_chat_file_add",scope.args(json!({
+        "p_actor":actor,"p_file":id,"p_data":encrypted,"p_path":path,"p_document":document.as_ref().map(|(_,value)|value),"p_source":source
     }))).await;
     match result {
-        Ok(value) => {
-            docs::cleanup(&app).await;
-            Ok(Json(file_meta(
-                metadata,
-                &id,
-                value["documentId"].as_str().map(str::to_owned),
-                1,
-                true,
-            )))
-        }
+        Ok(value) => Ok(SavedFile {
+            id,
+            document_id: value["documentId"].as_str().map(str::to_owned),
+        }),
         Err(failure) => {
             if failure.rejected {
                 let paths: Vec<_> = std::iter::once(path.as_str())
                     .chain(document.as_ref().map(|(path, _)| path.as_str()))
                     .collect();
-                docs::discard(&app, &paths).await;
+                docs::discard(app, &paths).await;
             }
             Err(error(&failure.message))
         }

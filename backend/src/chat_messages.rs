@@ -23,10 +23,12 @@ use crate::{
 };
 
 pub(crate) fn routes() -> Router<App> {
-    Router::new().route(
-        "/api/projects/{id}/chats/{chat}/messages",
-        get(feed).post(send),
-    )
+    Router::new()
+        .route(
+            "/api/projects/{id}/chats/{chat}/messages",
+            get(feed).post(send),
+        )
+        .route("/api/projects/{id}/chats/{chat}/materials", get(materials))
 }
 
 fn options(value: &mut Value, min: usize, max: usize, label_max: usize) -> bool {
@@ -119,11 +121,11 @@ fn forward(value: &mut Value) -> bool {
         &[],
     )
 }
-fn context(scope: &Scope, id: &str) -> String {
+pub(crate) fn context(scope: &Scope, id: &str) -> String {
     format!("project-chat:{}:{}:{id}", scope.project, scope.chat)
 }
 
-fn decode(app: &App, scope: &Scope, row: &Value) -> ApiResult<Value> {
+pub(crate) fn decode(app: &App, scope: &Scope, row: &Value) -> ApiResult<Value> {
     let failure = || Error::unavailable("Не удалось расшифровать сообщение");
     let id = row["id"].as_str().ok_or_else(failure)?;
     let sealed = serde_json::from_value(row["encryptedData"].clone()).map_err(|_| failure())?;
@@ -167,7 +169,12 @@ fn distinct(value: &Value) -> Vec<&str> {
         .collect()
 }
 
-async fn task(app: &App, user: Uuid, reference: &Value, strict: bool) -> ApiResult<Value> {
+pub(crate) async fn task(
+    app: &App,
+    user: Uuid,
+    reference: &Value,
+    strict: bool,
+) -> ApiResult<Value> {
     let resolution=postgrest::rpc(app,"kaban_task_access",json!({
         "p_actor":user,"p_task":reference["taskId"],"p_write":false,"p_board":reference["boardId"]
     })).await;
@@ -741,4 +748,108 @@ async fn page_response(
         output.push(row);
     }
     Ok(Json(json!({"messages":output,"nextBefore":cursor})))
+}
+
+#[derive(Deserialize)]
+struct MaterialsQuery {
+    tab: String,
+    #[serde(default)]
+    q: String,
+    before: Option<u64>,
+}
+
+async fn materials(
+    State(app): State<App>,
+    user: Account,
+    Path(path): Path<(String, String)>,
+    query: Result<Query<MaterialsQuery>, axum::extract::rejection::QueryRejection>,
+) -> ApiResult<Json<Value>> {
+    static LINKS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"(?i)https?://[^\s<>"']+"#).unwrap());
+    let scope = Scope::check(&app, user.id, path).await?;
+    let invalid = || Error(StatusCode::BAD_REQUEST, "Некорректный поиск материалов");
+    let Query(query) = query.map_err(|_| invalid())?;
+    if !matches!(query.tab.as_str(), "media" | "files" | "links" | "gifs")
+        || query.q.trim().encode_utf16().count() > 200
+        || query
+            .before
+            .is_some_and(|id| !(1..=9_007_199_254_740_991).contains(&id))
+    {
+        return Err(invalid());
+    }
+    let normalizer = icu_normalizer::ComposingNormalizer::new_nfkc();
+    let normalized = normalizer.normalize(query.q.trim()).to_lowercase();
+    let terms: Vec<_> = normalized.split_whitespace().collect();
+    let matches = |value: &str| {
+        let value = normalizer.normalize(value).to_lowercase();
+        terms.iter().all(|term| value.contains(term))
+    };
+    let actor = user.id.to_string();
+    let mut cursor = json!(query.before);
+    for _ in 0..8 {
+        let result = scope
+            .call(
+                &app,
+                user.id,
+                "project_chat_feed",
+                json!({"p_before":cursor}),
+            )
+            .await?;
+        let mut items = Vec::new();
+        for row in vd::values(&result, "messages").iter().rev() {
+            if !row["deletedAt"].is_null() || !row["activity"].is_null() {
+                continue;
+            }
+            if query.tab == "links" {
+                let content = decode(&app, &scope, row)?;
+                let text = content["text"].as_str().unwrap_or("");
+                let mut seen = HashSet::new();
+                for url in LINKS.find_iter(text) {
+                    let url = url
+                        .as_str()
+                        .trim_end_matches(['.', ',', '!', '?', ';', ':', ']', ')', '}']);
+                    if seen.insert(url) && matches(url) {
+                        items.push(json!({"seq":row["seq"],"url":url}));
+                    }
+                }
+            } else if !vd::values(row, "files").is_empty() {
+                let content = if terms.is_empty() {
+                    Value::Null
+                } else {
+                    decode(&app, &scope, row)?
+                };
+                let caption = content["text"].as_str().unwrap_or("");
+                for file in vd::values(row, "files") {
+                    let failure = || Error::unavailable("Не удалось открыть вложение");
+                    let id = file["id"].as_str().ok_or_else(failure)?;
+                    let encrypted = serde_json::from_value(file["encryptedData"].clone())
+                        .map_err(|_| failure())?;
+                    let metadata: docs::Metadata =
+                        app.open(encrypted, &scope.file_context(id), 1)?;
+                    let tab = match metadata.media_type.as_str() {
+                        "image/gif" => "gifs",
+                        media if media.starts_with("image/") || media.starts_with("video/") => {
+                            "media"
+                        }
+                        _ => "files",
+                    };
+                    if tab == query.tab && matches(&format!("{} {caption}", metadata.name)) {
+                        let file = crate::chats::file_meta(
+                            metadata,
+                            id,
+                            file["documentId"].as_str().map(str::to_owned),
+                            file["revision"].as_i64().unwrap_or(1),
+                            file["createdBy"] == actor,
+                        );
+                        items.push(json!({"seq":row["seq"],"file":file}));
+                    }
+                }
+            }
+        }
+        cursor = result["nextBefore"].clone();
+        if !items.is_empty() || cursor.is_null() || cursor == 0 {
+            return Ok(Json(json!({"items":items,"nextBefore":cursor})));
+        }
+    }
+    Ok(Json(json!({"items":[],"nextBefore":cursor})))
 }

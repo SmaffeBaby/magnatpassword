@@ -2,8 +2,16 @@ import type { H3Event } from 'h3'
 import { z } from 'zod'
 
 export const projectNameSchema = z.object({ name: z.string().trim().min(1).max(120) }).strict()
-export async function requireProjectsUser(event: H3Event) {
-  return requireSharedUser(event)
+const projectSessions = new WeakMap<H3Event, ReturnType<typeof requireSharedUser>>()
+
+export function requireProjectsUser(event: H3Event) {
+  let session = projectSessions.get(event)
+  if (!session) {
+    // Closing, execution, contracts and estimate can all run in one HTTP request.
+    session = requireSharedUser(event)
+    projectSessions.set(event, session)
+  }
+  return session
 }
 export function projectId(event: H3Event) {
   const parsed = z.uuid().safeParse(getRouterParam(event, 'id'))

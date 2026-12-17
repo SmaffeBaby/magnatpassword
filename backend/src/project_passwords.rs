@@ -78,8 +78,8 @@ async fn rpc(app: &App, path: &str, data: Value) -> ApiResult<Value> {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Row {
-    id: String,
+pub(crate) struct Row {
+    pub(crate) id: String,
     revision: i64,
     created_by: Option<String>,
     created_at: String,
@@ -88,7 +88,7 @@ struct Row {
     encrypted_data: Encrypted,
 }
 
-async fn rows(app: &App, user: Uuid, project: &str) -> ApiResult<Vec<Row>> {
+pub(crate) async fn rows(app: &App, user: Uuid, project: &str) -> ApiResult<Vec<Row>> {
     let data = rpc(
         app,
         "/rest/v1/rpc/project_passwords_read",
@@ -102,7 +102,7 @@ fn context(project: &str, id: &str) -> String {
     format!("project-password:{project}:{id}")
 }
 
-fn decode(app: &App, project: &str, row: &Row) -> ApiResult<Value> {
+pub(crate) fn decode(app: &App, project: &str, row: &Row) -> ApiResult<Value> {
     let failure = || Error::unavailable("Не удалось открыть пароль проекта");
     let mut entry = app
         .open(row.encrypted_data.clone(), &context(project, &row.id), 1)

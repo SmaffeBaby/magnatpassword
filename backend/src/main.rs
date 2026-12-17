@@ -2,16 +2,21 @@ mod admin;
 mod auth;
 mod brand;
 mod cards;
+mod chat_forward;
 mod chat_messages;
 mod chats;
 mod crypto;
 mod devices;
 mod kaban;
+mod kaban_files;
+mod kaban_history;
 mod notifications;
+mod office_templates;
 mod password_reset;
 mod personal_vault;
 mod postgrest;
 mod profile;
+mod project_document_archive;
 mod project_documents;
 mod project_passwords;
 mod projects;
@@ -163,14 +168,18 @@ fn router(app: App) -> Router {
         .merge(projects::routes())
         .merge(project_passwords::routes())
         .merge(project_documents::routes())
+        .merge(project_document_archive::routes())
         .merge(team::routes())
         .merge(admin::routes())
         .merge(notifications::routes())
+        .merge(office_templates::routes())
         .merge(vaults::routes())
         .merge(personal_vault::routes())
         .merge(cards::routes())
         .merge(chats::routes())
         .merge(kaban::routes())
+        .merge(kaban_history::routes())
+        .merge(kaban_files::routes())
         .merge(password_reset::routes())
         .route("/api/admin/me", get(auth::admin_me))
         .route("/api/assistant/updates", get(updates::list))

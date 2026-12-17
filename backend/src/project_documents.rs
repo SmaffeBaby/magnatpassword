@@ -121,7 +121,7 @@ pub(crate) fn project_id(value: &str) -> ApiResult<&str> {
     }
 }
 
-fn file_id(value: &str) -> ApiResult<&str> {
+pub(crate) fn file_id(value: &str) -> ApiResult<&str> {
     if vd::uuid_text(value) {
         Ok(value)
     } else {
@@ -131,12 +131,12 @@ fn file_id(value: &str) -> ApiResult<&str> {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Row {
-    folder_id: Option<String>,
-    id: String,
+pub(crate) struct Row {
+    pub(crate) folder_id: Option<String>,
+    pub(crate) id: String,
     encrypted_data: Encrypted,
-    path: String,
-    revision: i64,
+    pub(crate) path: String,
+    pub(crate) revision: i64,
     created_at: String,
     updated_at: String,
     created_by: Option<String>,
@@ -157,12 +157,12 @@ pub(crate) struct Metadata {
     pub(crate) media_type: String,
 }
 
-fn context(project: &str, id: &str) -> String {
+pub(crate) fn context(project: &str, id: &str) -> String {
     format!("project-document:{project}:{id}")
 }
 
 impl Row {
-    fn metadata(&self, app: &App, project: &str) -> ApiResult<Metadata> {
+    pub(crate) fn metadata(&self, app: &App, project: &str) -> ApiResult<Metadata> {
         app.open(self.encrypted_data.clone(), &context(project, &self.id), 1)
     }
     fn serialize(&self, app: &App, project: &str) -> ApiResult<Value> {
@@ -177,7 +177,12 @@ impl Row {
     }
 }
 
-async fn rows(app: &App, actor: Uuid, project: &str, id: Option<&str>) -> ApiResult<Vec<Row>> {
+pub(crate) async fn rows(
+    app: &App,
+    actor: Uuid,
+    project: &str,
+    id: Option<&str>,
+) -> ApiResult<Vec<Row>> {
     let data = rpc(
         app,
         "project_documents_read",
@@ -190,7 +195,7 @@ async fn rows(app: &App, actor: Uuid, project: &str, id: Option<&str>) -> ApiRes
     serde_json::from_value(data)
         .map_err(|_| Error::unavailable("Не удалось загрузить документы проекта"))
 }
-async fn one(app: &App, actor: Uuid, project: &str, id: &str) -> ApiResult<Row> {
+pub(crate) async fn one(app: &App, actor: Uuid, project: &str, id: &str) -> ApiResult<Row> {
     rows(app, actor, project, Some(id))
         .await?
         .into_iter()
@@ -404,7 +409,7 @@ pub(crate) fn file_name(value: &mut Value) -> bool {
                     .any(|ch| ch <= '\u{001f}' || matches!(ch, '/' | '\\'))
         })
 }
-fn tags(value: &mut Value) -> bool {
+pub(crate) fn tags(value: &mut Value) -> bool {
     vd::array(value, 0, 20, |v| vd::trimmed(v, 1, 50))
 }
 
@@ -584,7 +589,12 @@ async fn remove_selection(
     Ok(Json(result))
 }
 
-async fn permission(app: &App, actor: Uuid, project: &str, failure: &'static str) -> ApiResult<()> {
+pub(crate) async fn permission(
+    app: &App,
+    actor: Uuid,
+    project: &str,
+    failure: &'static str,
+) -> ApiResult<()> {
     let value = rpc(
         app,
         "project_section_permission",
@@ -653,7 +663,7 @@ async fn transfer(
     .await
 }
 
-async fn collected(mut response: reqwest::Response) -> ApiResult<Bytes> {
+pub(crate) async fn collected(mut response: reqwest::Response) -> ApiResult<Bytes> {
     let mut data = Vec::new();
     while let Some(chunk) = response
         .chunk()
@@ -678,7 +688,7 @@ pub(crate) struct Upload {
     pub(crate) fields: std::collections::HashMap<String, String>,
 }
 
-fn truncated(value: &str, max: usize) -> String {
+pub(crate) fn truncated(value: &str, max: usize) -> String {
     let mut size = 0;
     value
         .chars()
@@ -730,8 +740,10 @@ pub(crate) async fn form(body: Result<Multipart, MultipartRejection>) -> ApiResu
                 return Err(Error(StatusCode::BAD_REQUEST, "Некорректное имя файла"));
             }
             file = Some((name, media, bytes));
-        } else if matches!(key.as_str(), "revision" | "folderId" | "saveToDocuments")
-            && !fields.contains_key(&key)
+        } else if matches!(
+            key.as_str(),
+            "revision" | "folderId" | "saveToDocuments" | "blockId"
+        ) && !fields.contains_key(&key)
         {
             let value = field
                 .text()
@@ -832,7 +844,7 @@ async fn replace(
     .await
 }
 
-async fn store(
+pub(crate) async fn store(
     app: &App,
     actor: Uuid,
     project: &str,
@@ -877,20 +889,46 @@ async fn folders(
 ) -> ApiResult<Json<Vec<Value>>> {
     let project = project_id(&project)?;
     rows(&app, user.id, project, None).await?;
+    Ok(Json(folder_rows(&app, user.id, project).await?))
+}
+
+pub(crate) async fn folder_rows(app: &App, actor: Uuid, project: &str) -> ApiResult<Vec<Value>> {
     let result = rpc(
-        &app,
+        app,
         "project_document_folders_read",
-        json!({"p_actor":user.id,"p_project":project}),
+        json!({"p_actor":actor,"p_project":project}),
     )
     .await?;
     let entries: Vec<Folder> = serde_json::from_value::<Option<_>>(result)
         .map_err(|_| error(""))?
         .unwrap_or_default();
-    let result=entries.into_iter().map(|row|{
+    entries.into_iter().map(|row|{
         let data:Value=app.open(row.encrypted_data,&format!("project-folder:{project}:{}",row.id),1)?;
         Ok(json!({"id":row.id,"parentId":row.parent_id,"revision":row.revision,"name":data["name"]}))
-    }).collect::<ApiResult<Vec<_>>>()?;
-    Ok(Json(result))
+    }).collect()
+}
+
+pub(crate) fn normalized_name(name: &str) -> String {
+    icu_normalizer::ComposingNormalizer::new_nfc()
+        .normalize(name)
+        .to_lowercase()
+}
+
+pub(crate) fn folder_data(
+    app: &App,
+    project: &str,
+    id: &str,
+    name: &str,
+    parent: Option<&str>,
+) -> ApiResult<Value> {
+    let normalized = normalized_name(name);
+    let name_key = app.vault_hash(&format!("folder:{project}:{normalized}"))?;
+    let encrypted = app.seal(
+        &json!({"name":name}),
+        &format!("project-folder:{project}:{id}"),
+        1,
+    )?;
+    Ok(json!({"id":id,"parentId":parent,"encryptedData":encrypted,"nameKey":name_key}))
 }
 
 async fn folder_action(
@@ -927,16 +965,7 @@ async fn folder_action(
         let name = input["name"]
             .as_str()
             .ok_or(Error(StatusCode::BAD_REQUEST, "Укажите название папки"))?;
-        let normalized = icu_normalizer::ComposingNormalizer::new_nfc()
-            .normalize(name)
-            .to_lowercase();
-        let name_key = app.vault_hash(&format!("folder:{project}:{normalized}"))?;
-        let encrypted = app.seal(
-            &json!({"name":name}),
-            &format!("project-folder:{project}:{id}"),
-            1,
-        )?;
-        json!({"id":id,"parentId":input["parentId"],"encryptedData":encrypted,"nameKey":name_key})
+        folder_data(&app, project, &id, name, input["parentId"].as_str())?
     };
     rpc(
         &app,

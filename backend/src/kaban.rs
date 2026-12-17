@@ -123,13 +123,13 @@ pub(crate) fn error(message: &str) -> Error {
         .unwrap_or_else(|| Error::unavailable("Не удалось сохранить или загрузить доску."))
 }
 
-async fn rpc(app: &App, user: Uuid, name: &str, mut values: Value) -> ApiResult<Value> {
+pub(crate) async fn rpc(app: &App, user: Uuid, name: &str, mut values: Value) -> ApiResult<Value> {
     values["p_actor"] = json!(user);
     postgrest::rpc(app, name, values)
         .await
         .map_err(|failure| error(&failure.message))
 }
-fn id(value: &str) -> ApiResult<&str> {
+pub(crate) fn id(value: &str) -> ApiResult<&str> {
     if vd::uuid_text(value) {
         Ok(value)
     } else {
@@ -265,7 +265,7 @@ fn deadline(old: &Value, new: &Value) -> bool {
     old["dueOn"] != new["dueOn"]
         || old["startOn"].as_str().unwrap_or("") != new["startOn"].as_str().unwrap_or("")
 }
-fn activity(old: Option<&Value>, new: &Value, id: &str) -> Value {
+pub(crate) fn activity(old: Option<&Value>, new: &Value, id: &str) -> Value {
     let Some(old) = old else {
         return json!({"content":false,"checklist":false,"checked":0,"deadline":false});
     };
