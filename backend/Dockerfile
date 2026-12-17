@@ -4,7 +4,7 @@ COPY Cargo.toml Cargo.lock ./
 COPY src ./src
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/backend/target \
-    cargo build --locked --release && cp target/release/magnat-backend /usr/local/bin/magnat-backend
+    cargo build --locked --release --jobs 2 && cp target/release/magnat-backend /usr/local/bin/magnat-backend
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*

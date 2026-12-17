@@ -1,16 +1,26 @@
 mod admin;
 mod auth;
 mod brand;
+mod cards;
+mod chat_messages;
+mod chats;
 mod crypto;
 mod devices;
+mod kaban;
 mod notifications;
 mod password_reset;
+mod personal_vault;
+mod postgrest;
 mod profile;
+mod project_documents;
+mod project_passwords;
 mod projects;
 mod qr;
 mod releases;
 mod team;
 mod updates;
+mod vault_data;
+mod vaults;
 
 use std::{env, io, net::SocketAddr, path::PathBuf, time::Duration};
 
@@ -86,7 +96,8 @@ async fn read<T: DeserializeOwned>(request: RequestBuilder) -> reqwest::Result<T
 
 async fn health(State(app): State<App>) -> impl IntoResponse {
     let ok = app
-        .request(Method::GET, "/rest/v1/")
+        .request(Method::HEAD, "/rest/v1/site_admins")
+        .query(&[("select", "user_id"), ("limit", "1")])
         .timeout(Duration::from_secs(5))
         .send()
         .await
@@ -150,9 +161,16 @@ fn router(app: App) -> Router {
         .route("/api/auth/brand", post(brand::login))
         .merge(qr::routes())
         .merge(projects::routes())
+        .merge(project_passwords::routes())
+        .merge(project_documents::routes())
         .merge(team::routes())
         .merge(admin::routes())
         .merge(notifications::routes())
+        .merge(vaults::routes())
+        .merge(personal_vault::routes())
+        .merge(cards::routes())
+        .merge(chats::routes())
+        .merge(kaban::routes())
         .merge(password_reset::routes())
         .route("/api/admin/me", get(auth::admin_me))
         .route("/api/assistant/updates", get(updates::list))

@@ -59,7 +59,7 @@ enum Brand {
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Unit {
+pub(crate) struct Unit {
     id: Uuid,
     #[serde(alias = "parent_id")]
     parent_id: Option<Uuid>,
@@ -68,7 +68,7 @@ struct Unit {
     brand: Option<Brand>,
 }
 
-async fn units(app: &App) -> ApiResult<Vec<Unit>> {
+pub(crate) async fn units(app: &App) -> ApiResult<Vec<Unit>> {
     read(app.request(Method::GET, UNITS).query(&[
         ("select", "id,parent_id,name,kind,brand"),
         ("order", "name.asc"),
@@ -217,7 +217,7 @@ struct Search {
 }
 
 #[derive(Deserialize)]
-struct Directory {
+pub(crate) struct Directory {
     #[serde(default)]
     q: String,
     #[serde(default = "first_page")]
@@ -518,4 +518,45 @@ async fn visibility(
         return Err(Error(StatusCode::NOT_FOUND, "Аккаунт не найден"));
     }
     Ok(Json(json!({"ok": true})))
+}
+
+pub(crate) async fn by_ids(app: &App, user: Uuid, ids: &[String]) -> ApiResult<Vec<Value>> {
+    let mut rows = Vec::new();
+    for batch in ids.chunks(100) {
+        let data: Vec<Person> = read(app.request(Method::GET, PROFILES).query(&[
+            ("select", "*".into()),
+            ("user_id", crate::vaults::in_list(batch)),
+        ]))
+        .await
+        .map_err(|_| Error::unavailable("Не удалось загрузить участников бесед"))?;
+        rows.extend(data);
+    }
+    Ok(people(app, user, rows).await)
+}
+
+pub(crate) async fn chat_directory(
+    State(app): State<App>,
+    user: Account,
+    query: Result<Query<Directory>, axum::extract::rejection::QueryRejection>,
+) -> ApiResult<Json<Value>> {
+    let invalid = || {
+        Error(
+            StatusCode::BAD_REQUEST,
+            "Некорректный запрос поиска сотрудников",
+        )
+    };
+    let Query(query) = query.map_err(|_| invalid())?;
+    if !(1..=10000).contains(&query.page) || query.q.trim().encode_utf16().count() > 120 {
+        return Err(invalid());
+    }
+    directory(
+        State(app),
+        user,
+        Ok(Query(Directory {
+            company: None,
+            q: query.q.trim().into(),
+            ..query
+        })),
+    )
+    .await
 }

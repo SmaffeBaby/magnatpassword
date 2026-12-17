@@ -41,7 +41,7 @@ pub(crate) fn routes() -> Router<App> {
         )
 }
 
-fn project_error(message: &str) -> Error {
+pub(crate) fn project_error(message: &str) -> Error {
     let catalog = [
         (
             "ACCESS_DENIED",
@@ -534,6 +534,12 @@ enum ProjectStatus {
 
 static AVATAR: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$").unwrap());
+
+pub(crate) fn avatar(value: &mut Value) -> bool {
+    value.as_str().is_some_and(|avatar| {
+        avatar.len() <= 700000 && (avatar.is_empty() || AVATAR.is_match(avatar))
+    })
+}
 
 fn date(value: &str) -> bool {
     value.is_empty()

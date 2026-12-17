@@ -175,7 +175,14 @@ impl FromRequestParts<App> for Account {
 
         let resource = parts.uri.path().split('/').nth(2).unwrap_or("api");
         let (mode, max) = if matches!(parts.method, HttpMethod::GET | HttpMethod::HEAD) {
-            ("read", if resource == "projects" { 600 } else { 180 })
+            (
+                "read",
+                match resource {
+                    "personal-vault" => 60,
+                    "projects" | "kaban" => 600,
+                    _ => 180,
+                },
+            )
         } else {
             ("write", 120)
         };

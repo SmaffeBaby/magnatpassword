@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{ApiResult, App, Error};
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Encrypted {
     version: u8,
     iv: String,
@@ -117,6 +117,48 @@ fn open<T: DeserializeOwned>(
         )
         .ok()?;
     serde_json::from_slice(plaintext).ok()
+}
+
+pub(crate) fn open_legacy<T: DeserializeOwned>(
+    user: &str,
+    password: &str,
+    salt: &str,
+    value: &Encrypted,
+) -> Option<T> {
+    let salt = decode_base64(salt)?;
+    let nonce = decode_base64(&value.iv)?.try_into().ok()?;
+    let mut ciphertext = decode_base64(&value.ciphertext)?;
+    let mut derived = zeroize::Zeroizing::new([0u8; 32]);
+    ring::pbkdf2::derive(
+        ring::pbkdf2::PBKDF2_HMAC_SHA256,
+        std::num::NonZeroU32::new(600_000).unwrap(),
+        &salt,
+        password.as_bytes(),
+        derived.as_mut(),
+    );
+    let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, derived.as_ref()).ok()?);
+    let plaintext = key
+        .open_in_place(
+            Nonce::assume_unique_for_key(nonce),
+            Aad::from(user.as_bytes()),
+            &mut ciphertext,
+        )
+        .ok()?;
+    serde_json::from_slice(plaintext).ok()
+}
+
+impl App {
+    pub(crate) fn vault_hash(&self, value: &str) -> ApiResult<String> {
+        use std::fmt::Write;
+        let master = self.vault_key.as_ref().ok_or_else(missing_key)?;
+        let key = hmac::Key::new(hmac::HMAC_SHA256, master);
+        let tag = hmac::sign(&key, value.as_bytes());
+        let mut digest = String::with_capacity(64);
+        for byte in tag.as_ref() {
+            write!(digest, "{byte:02x}").expect("writing to a string");
+        }
+        Ok(digest)
+    }
 }
 
 #[cfg(test)]

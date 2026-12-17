@@ -1,1 +1,1 @@
-export default defineEventHandler(async event=>visibleSharedCards(event,await requireSharedUser(event)))
+export default rustBackendHandler

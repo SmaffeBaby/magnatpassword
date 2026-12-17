@@ -1,1 +1,1 @@
-export default defineEventHandler(event => uploadChatFile(event))
+export default rustBackendHandler
