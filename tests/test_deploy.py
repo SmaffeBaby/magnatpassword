@@ -28,12 +28,16 @@ class StorageMaintenanceTests(unittest.TestCase):
 class DeploymentPlanTests(unittest.TestCase):
     def test_web_change_keeps_database_services_running(self):
         self.assertEqual(deploy.plan(['app/pages/index.vue']),
-                         {'web': True, 'stack': False, 'proxy': False, 'restart': []})
+                         {'web': True, 'backend': False, 'stack': False, 'proxy': False, 'restart': []})
+
+    def test_rust_change_rebuilds_backend_only(self):
+        self.assertEqual(deploy.plan(['backend/src/main.rs']),
+                         {'web': False, 'backend': True, 'stack': False, 'proxy': False, 'restart': []})
 
     def test_native_and_documentation_changes_do_not_rebuild_web(self):
         self.assertEqual(deploy.plan(['README.md', 'src-tauri/src/native_notifications.rs',
                                      'scripts/android.mjs', '.github/workflows/deploy.yml']),
-                         {'web': False, 'stack': False, 'proxy': False, 'restart': []})
+                         {'web': False, 'backend': False, 'stack': False, 'proxy': False, 'restart': []})
 
     def test_configuration_and_gateway_changes_select_required_services(self):
         self.assertTrue(deploy.plan(['docker-compose.server.yml'])['stack'])

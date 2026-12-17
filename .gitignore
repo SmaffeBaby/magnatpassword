@@ -56,3 +56,5 @@ src-tauri/gen/android/keystore.properties
 /docker-compose.override.yml
 
 /public/editors/
+
+/backend/target/

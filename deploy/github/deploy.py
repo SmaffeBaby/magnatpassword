@@ -19,7 +19,7 @@ ENV = {'PATH': '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
        'LANG': 'C.UTF-8', 'GIT_TERMINAL_PROMPT': '0',
        'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null'}
 EXCLUDES = ['.env', 'supabase/.env', '.git/', '.local/', 'backups/', 'releases/',
-            'node_modules/', '.data/', '.nuxt*/', '.output*/', 'src-tauri/target/',
+            'node_modules/', '.data/', '.nuxt*/', '.output*/', 'src-tauri/target/', 'backend/target/',
             'supabase/volumes/db/data/', 'supabase/volumes/storage/',
             'supabase/volumes/snippets/', '._*', '.DS_Store']
 
@@ -33,6 +33,7 @@ def run(args, *, cwd=None, capture=False, stdin=None, stdout=None):
 
 def plan(paths, initial=False):
     web = initial
+    backend = initial
     stack = initial
     proxy = initial
     restart = set()
@@ -43,6 +44,8 @@ def plan(paths, initial=False):
         if path == 'Dockerfile' or path in {'package.json', 'package-lock.json', 'nuxt.config.ts',
                                           'content.config.ts', 'tsconfig.json', '.dockerignore'}:
             web = True
+        if path.startswith('backend/'):
+            backend = True
         if path.startswith(('app/', 'server/', 'shared/', 'modules/', 'i18n/', 'public/')):
             web = True
         if path.startswith('scripts/') and path.endswith(('.py', '.xml', '.json')):
@@ -59,7 +62,7 @@ def plan(paths, initial=False):
             restart.add('supavisor')
         if path == 'scripts/admin-metrics.mjs':
             restart.add('metrics')
-    return {'web': web, 'stack': stack, 'proxy': proxy, 'restart': sorted(restart)}
+    return {'web': web, 'backend': backend, 'stack': stack, 'proxy': proxy, 'restart': sorted(restart)}
 
 
 def sync(source, target):
@@ -156,6 +159,14 @@ def deploy(sha, dry_run=False):
         if actions['web']:
             run(['docker', 'build', '--label', f'org.opencontainers.image.revision={sha}',
                  '-t', f'magnat-password-app:{sha}', revision])
+        old_backend = None
+        if actions['backend']:
+            container = run(['docker', 'ps', '-aq', '--filter', 'label=com.docker.compose.project=magnat-password',
+                             '--filter', 'label=com.docker.compose.service=backend'], capture=True)
+            if container:
+                old_backend = run(['docker', 'inspect', '--format', '{{.Image}}', container], capture=True)
+            run(['docker', 'build', '--label', f'org.opencontainers.image.revision={sha}',
+                 '-t', f'magnat-password-backend:{sha}', revision / 'backend'])
         # A second push during compilation must not make this job deploy an obsolete revision.
         git('fetch', '--no-tags', 'origin', '+refs/heads/main:refs/heads/main', capture=False)
         if sha != git('rev-parse', 'refs/heads/main'):
@@ -198,13 +209,17 @@ def deploy(sha, dry_run=False):
                         run(['docker', 'image', 'inspect', '--format', '{{.Id}}', ollama['image']], capture=True)
                     except subprocess.CalledProcessError:
                         compose('build', 'ollama')
-                services = [s for s in config['services'] if s not in {'app', 'proxy', 'migrate'}]
+                services = [s for s in config['services'] if s not in {'app', 'backend', 'proxy', 'migrate'}]
                 compose('up', '-d', '--no-build', '--wait', '--wait-timeout', '180', *services)
             elif actions['restart']:
                 compose('up', '-d', '--no-deps', '--no-build', '--force-recreate', '--wait',
                         '--wait-timeout', '120', *actions['restart'])
             if pending:
                 compose('run', '--rm', '--no-deps', 'migrate')
+            if actions['backend']:
+                run(['docker', 'tag', f'magnat-password-backend:{sha}', 'magnat-password-backend:latest'])
+            if actions['backend'] or actions['stack']:
+                compose('up', '-d', '--no-deps', '--no-build', '--wait', '--wait-timeout', '120', 'backend')
             if actions['web']:
                 run(['docker', 'tag', f'magnat-password-app:{sha}', 'magnat-password-app:latest'])
             if actions['web'] or actions['stack']:
@@ -215,8 +230,13 @@ def deploy(sha, dry_run=False):
                      '--config', '/etc/caddy/Caddyfile'])
             health()
         except Exception:
-            print('Deployment failed. Restoring previous sources and web image.', flush=True)
+            print('Deployment failed. Restoring previous sources and application images.', flush=True)
+            if actions['backend'] and not old_backend:
+                compose('stop', 'backend', 'redis')
             sync(backup / 'source', PROJECT)
+            if old_backend:
+                run(['docker', 'tag', old_backend, 'magnat-password-backend:latest'])
+                compose('up', '-d', '--no-deps', '--no-build', '--wait', '--wait-timeout', '120', 'backend')
             run(['docker', 'tag', old_image, 'magnat-password-app:latest'])
             compose('up', '-d', '--no-deps', '--no-build', '--wait', '--wait-timeout', '120', 'app')
             if actions['stack']:

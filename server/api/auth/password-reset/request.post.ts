@@ -1,1 +1,1 @@
-export default defineEventHandler(requestPasswordReset)
+export default rustBackendHandler

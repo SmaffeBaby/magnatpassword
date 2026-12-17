@@ -20,3 +20,5 @@ tests
 src-tauri
 
 public/editors/
+
+backend/target/
