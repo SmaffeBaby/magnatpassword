@@ -21,12 +21,15 @@ pub(crate) struct Account {
     pub(crate) id: Uuid,
     pub(crate) session: Uuid,
     email: Option<String>,
+    pub(crate) light_brand: bool,
 }
 
 #[derive(Deserialize)]
 struct Identity {
     id: Uuid,
     email: Option<String>,
+    #[serde(default)]
+    user_metadata: serde_json::Value,
 }
 
 #[derive(Deserialize)]
@@ -191,6 +194,7 @@ impl FromRequestParts<App> for Account {
             id: user.id,
             session,
             email: user.email,
+            light_brand: user.user_metadata["account_brand"] == "light",
         })
     }
 }

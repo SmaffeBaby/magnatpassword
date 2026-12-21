@@ -38,9 +38,9 @@ pub(crate) fn routes() -> Router<App> {
         )
 }
 
-struct Entry {
-    path: String,
-    bytes: Option<Bytes>,
+pub(crate) struct Entry {
+    pub(crate) path: String,
+    pub(crate) bytes: Option<Bytes>,
 }
 
 fn invalid_archive(message: &'static str) -> Error {
@@ -51,7 +51,7 @@ fn archive_error() -> Error {
     invalid_archive("Не удалось прочитать ZIP")
 }
 
-fn read_archive(bytes: Bytes) -> ApiResult<Vec<Entry>> {
+pub(crate) fn read_archive(bytes: Bytes) -> ApiResult<Vec<Entry>> {
     if bytes.is_empty() || bytes.len() > MAX_ARCHIVE {
         return Err(invalid_archive("ZIP должен быть не больше 100 МБ"));
     }
@@ -493,7 +493,7 @@ async fn export(
         .into_response())
 }
 
-fn write_archive(entries: Vec<Entry>) -> ApiResult<Vec<u8>> {
+pub(crate) fn write_archive(entries: Vec<Entry>) -> ApiResult<Vec<u8>> {
     let failed = || Error::unavailable("Не удалось создать ZIP");
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);

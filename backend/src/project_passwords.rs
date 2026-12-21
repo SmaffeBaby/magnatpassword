@@ -113,10 +113,10 @@ pub(crate) fn decode(app: &App, project: &str, row: &Row) -> ApiResult<Value> {
     Ok(entry)
 }
 
-struct Candidate {
-    source: Value,
-    name: String,
-    entry: Value,
+pub(crate) struct Candidate {
+    pub(crate) source: Value,
+    pub(crate) name: String,
+    pub(crate) entry: Value,
 }
 
 fn add_entries(
@@ -125,11 +125,14 @@ fn add_entries(
     source: &str,
     name: &str,
     entries: &[Value],
+    include_subscriptions: bool,
 ) {
     items.extend(
         entries
             .iter()
-            .filter(|entry| entry["kind"].is_null())
+            .filter(|entry| {
+                entry["kind"].is_null() || include_subscriptions && entry["kind"] == "subscription"
+            })
             .map(|entry| Candidate {
                 source: json!({"kind": kind, "sourceId": source, "entryId": entry["id"]}),
                 name: name.into(),
@@ -138,7 +141,11 @@ fn add_entries(
     );
 }
 
-async fn candidates(app: &App, user: Uuid) -> ApiResult<Vec<Candidate>> {
+pub(crate) async fn candidates(
+    app: &App,
+    user: Uuid,
+    include_subscriptions: bool,
+) -> ApiResult<Vec<Candidate>> {
     let mut result = Vec::new();
     if let Some(row) = personal_vault::row(app, user)
         .await?
@@ -150,6 +157,7 @@ async fn candidates(app: &App, user: Uuid) -> ApiResult<Vec<Candidate>> {
             &user.to_string(),
             "Личное хранилище",
             vd::values(&row.decode(app, user)?, "entries"),
+            include_subscriptions,
         );
     }
     let access = vaults::load_access(app, user).await?;
@@ -164,6 +172,7 @@ async fn candidates(app: &App, user: Uuid) -> ApiResult<Vec<Candidate>> {
             &group.id,
             &group.name,
             vd::values(&scoped, "entries"),
+            include_subscriptions,
         );
     }
     for card in cards::visible(app, user, &access)
@@ -181,6 +190,7 @@ async fn candidates(app: &App, user: Uuid) -> ApiResult<Vec<Candidate>> {
                 "Общая карточка"
             },
             &[card.entry],
+            include_subscriptions,
         );
     }
     Ok(result)
@@ -247,7 +257,7 @@ async fn choices(
     Path(project): Path<String>,
 ) -> ApiResult<Json<Vec<Value>>> {
     rows(&app, user.id, project_id(&project)?).await?;
-    Ok(Json(candidates(&app, user.id).await?.into_iter().map(|record| json!({
+    Ok(Json(candidates(&app, user.id, false).await?.into_iter().map(|record| json!({
         "source": record.source, "sourceName": record.name, "title": record.entry["title"], "username": record.entry["username"]
     })).collect()))
 }
@@ -263,7 +273,7 @@ async fn create(
     let input = payload(body)?;
     let mut entry = if input.get("source").is_some() {
         let input = vd::request(input, &[("source", source)], &[])?;
-        let record = candidates(&app, user.id)
+        let record = candidates(&app, user.id, false)
             .await?
             .into_iter()
             .find(|candidate| candidate.source == input["source"])

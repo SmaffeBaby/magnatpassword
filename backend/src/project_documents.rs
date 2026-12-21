@@ -742,7 +742,7 @@ pub(crate) async fn form(body: Result<Multipart, MultipartRejection>) -> ApiResu
             file = Some((name, media, bytes));
         } else if matches!(
             key.as_str(),
-            "revision" | "folderId" | "saveToDocuments" | "blockId"
+            "revision" | "folderId" | "saveToDocuments" | "blockId" | "cardId" | "fileId" | "kind"
         ) && !fields.contains_key(&key)
         {
             let value = field

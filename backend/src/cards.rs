@@ -61,9 +61,9 @@ pub(crate) struct Card {
     pub(crate) id: String,
     owner_id: String,
     pub(crate) archived: bool,
-    revision: i32,
+    pub(crate) revision: i32,
     pub(crate) vault_ids: Vec<String>,
-    can_edit: bool,
+    pub(crate) can_edit: bool,
     can_manage_categories: bool,
     can_manage_sharing: bool,
     pub(crate) entry: Value,
@@ -205,7 +205,7 @@ async fn editable(
     Ok((card, access))
 }
 
-fn seal(app: &App, id: &str, entry: &Value, payments: &[Value]) -> ApiResult<Encrypted> {
+pub(crate) fn seal(app: &App, id: &str, entry: &Value, payments: &[Value]) -> ApiResult<Encrypted> {
     app.seal(&json!({"version": 1, "categories": [], "entries": [entry], "subscriptionPayments": payments}), &format!("card:{id}"), 1)
 }
 

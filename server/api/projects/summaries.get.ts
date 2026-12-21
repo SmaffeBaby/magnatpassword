@@ -1,1 +1,1 @@
-export default defineEventHandler(event => projectDirectorySummaries(event))
+export default rustBackendHandler

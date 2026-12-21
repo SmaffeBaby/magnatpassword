@@ -6,9 +6,13 @@ use std::{
 
 use axum::{
     Json, Router,
-    extract::{Path, Query, State, rejection::JsonRejection},
+    body::Bytes,
+    extract::{
+        DefaultBodyLimit, Multipart, Path, Query, State, multipart::MultipartRejection,
+        rejection::JsonRejection,
+    },
     http::StatusCode,
-    routing::{get, put},
+    routing::{delete, get, post, put},
 };
 use chrono::Utc;
 use regex::Regex;
@@ -27,6 +31,14 @@ use crate::{
 pub(crate) fn routes() -> Router<App> {
     Router::new()
         .route("/api/team", get(directory))
+        .route("/api/team/{id}", get(profile_detail))
+        .route("/api/profile", get(own_profile).put(update_profile))
+        .route("/api/profile/work-state", put(work_state))
+        .route("/api/profile/avatar", delete(delete_avatar))
+        .route(
+            "/api/profile/avatar",
+            post(upload_avatar).layer(DefaultBodyLimit::max(2_113_536)),
+        )
         .route("/api/team/search", get(search))
         .route("/api/team/{id}/overview", get(overview))
         .route("/api/projects/people", get(project_people))
@@ -99,7 +111,11 @@ struct Signed {
     signed_url: Option<String>,
 }
 
-async fn avatar_urls(app: &App, account: Uuid, paths: HashSet<&str>) -> HashMap<String, String> {
+pub(crate) async fn avatar_urls(
+    app: &App,
+    account: Uuid,
+    paths: HashSet<&str>,
+) -> HashMap<String, String> {
     let mut urls = HashMap::new();
     if paths.is_empty() {
         return urls;
@@ -559,4 +575,375 @@ pub(crate) async fn chat_directory(
         })),
     )
     .await
+}
+
+#[derive(Deserialize)]
+struct ProfileRow {
+    #[serde(flatten)]
+    person: Person,
+    work_status: Option<String>,
+    workload: Option<i32>,
+    mood: Option<i32>,
+}
+
+#[derive(Deserialize)]
+struct Assignment {
+    role_id: Uuid,
+}
+
+async fn profile_row(app: &App, id: Uuid) -> ApiResult<ProfileRow> {
+    let rows: Vec<ProfileRow> = read(
+        app.request(Method::GET, PROFILES)
+            .query(&[("select", "*".into()), ("user_id", format!("eq.{id}"))]),
+    )
+    .await
+    .map_err(|_| Error::unavailable("Не удалось загрузить профиль"))?;
+    rows.into_iter()
+        .next()
+        .ok_or(Error(StatusCode::NOT_FOUND, "Участник не найден"))
+}
+
+async fn assignments(app: &App, id: Uuid) -> ApiResult<Vec<Uuid>> {
+    let rows: Vec<Assignment> = read(
+        app.request(Method::GET, "/rest/v1/team_role_assignments")
+            .query(&[
+                ("select", "role_id".into()),
+                ("user_id", format!("eq.{id}")),
+            ]),
+    )
+    .await
+    .map_err(|_| Error::unavailable("Не удалось загрузить профиль"))?;
+    Ok(rows.into_iter().map(|row| row.role_id).collect())
+}
+
+fn lineage(units: &[Unit], roles: &[Uuid], light: bool) -> Vec<Uuid> {
+    let mut ids = Vec::new();
+    if roles.is_empty() {
+        ids.extend(
+            units
+                .iter()
+                .filter(|unit| {
+                    matches!(unit.kind, Kind::Company)
+                        && matches!(
+                            (&unit.brand, light),
+                            (Some(Brand::Light), true) | (Some(Brand::Magnat), false)
+                        )
+                })
+                .map(|unit| unit.id),
+        );
+    }
+    for role in roles {
+        let mut current = Some(*role);
+        while let Some(id) = current {
+            let Some(unit) = units.iter().find(|unit| unit.id == id) else {
+                break;
+            };
+            if ids.contains(&id) {
+                break;
+            }
+            ids.push(id);
+            current = unit.parent_id;
+        }
+    }
+    ids
+}
+
+async fn full_profile(app: &App, user: &Account, id: Uuid) -> ApiResult<Json<Value>> {
+    let vaults = async {
+        crate::postgrest::rpc(
+            app,
+            "team_common_vaults",
+            json!({"p_actor":user.id,"p_target":id}),
+        )
+        .await
+        .map_err(|_| Error::unavailable("Не удалось загрузить профиль"))
+    };
+    let (mut row, roles, units, vaults, mine) = tokio::try_join!(
+        profile_row(app, id),
+        assignments(app, id),
+        units(app),
+        vaults,
+        assignments(app, user.id)
+    )?;
+    let mine = lineage(&units, &mine, user.light_brand);
+    let theirs = lineage(&units, &roles, matches!(row.person.brand, Brand::Light));
+    let common: Vec<_> = mine.into_iter().filter(|id| theirs.contains(id)).collect();
+    row.person.role_ids = Some(roles);
+    let ids: Vec<_> = vaults
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row["id"].as_str())
+        .collect();
+    let groups: Vec<crate::vaults::Group> = if ids.is_empty() {
+        vec![]
+    } else {
+        read(app.request(Method::GET, crate::vaults::GROUPS).query(&[
+            ("select", "*".to_owned()),
+            ("id", crate::vaults::in_list(ids)),
+        ]))
+        .await
+        .map_err(|_| Error::unavailable("Не удалось загрузить изображения хранилищ"))?
+    };
+    let mut result = Vec::new();
+    for vault in vaults.as_array().into_iter().flatten() {
+        let mut item = json!({"id":vault["id"],"name":vault["name"],"role":vault["member_role"],"owner":vault["owner"]});
+        if let Some(group) = groups.iter().find(|group| vault["id"] == group.id) {
+            let data = group.decode(app)?;
+            if let Some(svg) = data.get("svg") {
+                item["svg"] = svg.clone();
+            }
+        }
+        result.push(item);
+    }
+    let state = json!({"status":row.work_status,"workload":row.workload,"mood":row.mood});
+    let person = people(app, user.id, vec![row.person])
+        .await
+        .pop()
+        .ok_or_else(Error::invalid)?;
+    Ok(Json(
+        json!({"person":person,"workState":state,"units":units,"commonUnits":common,"commonVaults":result}),
+    ))
+}
+
+async fn profile_detail(
+    State(app): State<App>,
+    user: Account,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let id = id.parse::<Uuid>().map_err(|_| Error::invalid())?;
+    full_profile(&app, &user, id).await
+}
+async fn own_profile(State(app): State<App>, user: Account) -> ApiResult<Json<Value>> {
+    full_profile(&app, &user, user.id).await
+}
+
+async fn update_profile(
+    State(app): State<App>,
+    user: Account,
+    body: crate::vaults::Body,
+) -> ApiResult<Json<Value>> {
+    use crate::vault_data as vd;
+    let mut input = vd::request(
+        crate::vaults::payload(body)?,
+        &[
+            ("fullName", |value| vd::trimmed(value, 2, 120)),
+            ("workEmail", |value| {
+                vd::text(value, 0, 254)
+                    && value
+                        .as_str()
+                        .is_some_and(|s| s.is_empty() || crate::brand::EMAIL.is_match(s))
+            }),
+            ("telegram", |value| vd::text(value, 0, 120)),
+        ],
+        &[],
+    )?;
+    let raw = input["telegram"].as_str().unwrap_or("").trim();
+    let value = TELEGRAM_PREFIX.replace(raw, "");
+    let value = value.strip_prefix('@').unwrap_or(&value);
+    let value = value.strip_suffix('/').unwrap_or(value);
+    static TELEGRAM: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^[A-Za-z][A-Za-z0-9_]{4,31}$").unwrap());
+    if !value.is_empty() && !TELEGRAM.is_match(value) {
+        return Err(Error::invalid());
+    }
+    input["telegram"] = json!(value.to_ascii_lowercase());
+    crate::postgrest::rpc(
+        &app,
+        "update_team_profile",
+        json!({"p_actor":user.id,"p_profile":input}),
+    )
+    .await
+    .map_err(|_| Error::unavailable("Не удалось сохранить профиль"))?;
+    full_profile(&app, &user, user.id).await
+}
+
+fn score(value: &mut Value) -> bool {
+    value.is_null()
+        || value
+            .as_f64()
+            .is_some_and(|n| n.fract() == 0.0 && (1.0..=10.0).contains(&n))
+}
+async fn work_state(
+    State(app): State<App>,
+    user: Account,
+    body: crate::vaults::Body,
+) -> ApiResult<Json<Value>> {
+    use crate::vault_data as vd;
+    let input = vd::request(
+        crate::vaults::payload(body)?,
+        &[],
+        &[
+            ("status", |value| {
+                value.is_null()
+                    || vd::trimmed(value, 1, 60)
+                        && value
+                            .as_str()
+                            .is_some_and(|s| !s.chars().any(char::is_control))
+            }),
+            ("workload", score),
+            ("mood", score),
+        ],
+    )?;
+    if input.as_object().is_none_or(|fields| fields.is_empty()) {
+        return Err(Error::invalid());
+    }
+    let mut values = json!({"updated_at":crate::vaults::now()});
+    for (from, to) in [
+        ("status", "work_status"),
+        ("workload", "workload"),
+        ("mood", "mood"),
+    ] {
+        if let Some(value) = input.get(from) {
+            values[to] = value.clone();
+        }
+    }
+    let rows: Vec<Value> = read(
+        app.request(Method::PATCH, PROFILES)
+            .header("Prefer", "return=representation")
+            .query(&[
+                ("user_id", format!("eq.{}", user.id)),
+                ("select", "user_id".to_owned()),
+            ])
+            .json(&values),
+    )
+    .await
+    .map_err(|_| Error::unavailable("Не удалось сохранить рабочее состояние"))?;
+    if rows.is_empty() {
+        return Err(Error::unavailable("Не удалось сохранить рабочее состояние"));
+    }
+    full_profile(&app, &user, user.id).await
+}
+
+const AVATAR_BUCKET: &str = "/storage/v1/object/profile-avatars";
+const MAX_AVATAR: usize = 2 * 1024 * 1024;
+
+fn avatar_type(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
+    if bytes.len() >= 24 && bytes.starts_with(&[137, 80, 78, 71, 13, 10, 26, 10]) {
+        Some(("image/png", "png"))
+    } else if bytes.len() >= 4 && bytes.starts_with(&[255, 216, 255]) {
+        Some(("image/jpeg", "jpg"))
+    } else if bytes.len() >= 16 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
+        Some(("image/webp", "webp"))
+    } else {
+        None
+    }
+}
+
+async fn remove_avatar_file(app: &App, path: &str) {
+    let _ = app
+        .request(Method::DELETE, AVATAR_BUCKET)
+        .json(&json!({"prefixes":[path]}))
+        .send()
+        .await;
+}
+
+async fn set_avatar(
+    app: &App,
+    user: &Account,
+    previous: Option<&str>,
+    next: Option<&str>,
+) -> ApiResult<()> {
+    let previous_filter =
+        previous.map_or_else(|| "is.null".to_owned(), |path| format!("eq.{path}"));
+    let response = app
+        .request(Method::PATCH, PROFILES)
+        .header("Prefer", "return=representation")
+        .query(&[
+            ("user_id", format!("eq.{}", user.id)),
+            ("avatar_path", previous_filter),
+            ("select", "user_id".to_owned()),
+        ])
+        .json(&json!({"avatar_path":next,"updated_at":crate::vaults::now()}))
+        .send()
+        .await;
+    let failure = || Error::unavailable("Не удалось сохранить аватар");
+    let response = response.map_err(|_| failure())?;
+    if !response.status().is_success() {
+        // A server error might be reported after the update committed.
+        if response.status().is_client_error()
+            && let Some(path) = next
+        {
+            remove_avatar_file(app, path).await;
+        }
+        return Err(failure());
+    }
+    let rows: Vec<Value> = response.json().await.map_err(|_| failure())?;
+    if rows.is_empty() {
+        if let Some(path) = next {
+            remove_avatar_file(app, path).await;
+        }
+        return Err(Error(
+            StatusCode::CONFLICT,
+            "Аватар изменился. Повторите действие.",
+        ));
+    }
+    if let Some(path) = previous {
+        remove_avatar_file(app, path).await;
+    }
+    Ok(())
+}
+
+async fn upload_avatar(
+    State(app): State<App>,
+    user: Account,
+    body: Result<Multipart, MultipartRejection>,
+) -> ApiResult<Json<Value>> {
+    let invalid = || Error(StatusCode::BAD_REQUEST, "Выберите изображение");
+    let mut body = body.map_err(|_| invalid())?;
+    let mut file: Option<(Bytes, String)> = None;
+    while let Some(field) = body
+        .next_field()
+        .await
+        .map_err(|err| Error(err.status(), "Некорректное изображение"))?
+    {
+        if field.name() == Some("avatar") {
+            if file.is_some() {
+                return Err(invalid());
+            }
+            let mime = field.content_type().unwrap_or("").to_owned();
+            file = Some((
+                field
+                    .bytes()
+                    .await
+                    .map_err(|err| Error(err.status(), "Некорректное изображение"))?,
+                mime,
+            ));
+        }
+    }
+    let (bytes, mime) = file.ok_or_else(invalid)?;
+    if bytes.is_empty() {
+        return Err(invalid());
+    }
+    if bytes.len() > MAX_AVATAR {
+        return Err(Error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "Аватар должен быть не больше 2 МБ",
+        ));
+    }
+    let (kind, extension) = avatar_type(&bytes)
+        .filter(|(kind, _)| *kind == mime)
+        .ok_or(Error(
+            StatusCode::BAD_REQUEST,
+            "Поддерживаются изображения PNG, JPEG и WebP",
+        ))?;
+    let previous = profile_row(&app, user.id).await?.person.avatar_path;
+    let path = format!("{}/{}.{extension}", user.id, Uuid::new_v4());
+    app.request(Method::POST, &format!("{AVATAR_BUCKET}/{path}"))
+        .header("Content-Type", kind)
+        .header("Cache-Control", "max-age=3600")
+        .header("x-upsert", "false")
+        .body(bytes)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|_| Error::unavailable("Не удалось загрузить аватар"))?;
+    set_avatar(&app, &user, previous.as_deref(), Some(&path)).await?;
+    full_profile(&app, &user, user.id).await
+}
+
+async fn delete_avatar(State(app): State<App>, user: Account) -> ApiResult<Json<Value>> {
+    let previous = profile_row(&app, user.id).await?.person.avatar_path;
+    set_avatar(&app, &user, previous.as_deref(), None).await?;
+    full_profile(&app, &user, user.id).await
 }

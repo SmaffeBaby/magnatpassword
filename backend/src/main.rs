@@ -1,27 +1,39 @@
 mod admin;
 mod auth;
 mod brand;
+mod card_migrations;
 mod cards;
 mod chat_forward;
 mod chat_messages;
 mod chats;
+mod contract_files;
 mod crypto;
 mod devices;
+mod document_templates;
+mod finance_reports;
 mod kaban;
 mod kaban_files;
 mod kaban_history;
+mod meeting_room;
 mod notifications;
 mod office_templates;
 mod password_reset;
 mod personal_vault;
 mod postgrest;
 mod profile;
+mod project_companies;
+mod project_contracts;
 mod project_document_archive;
 mod project_documents;
+mod project_estimates;
+mod project_execution;
+mod project_inputs;
 mod project_passwords;
 mod projects;
 mod qr;
+mod registry_contracts;
 mod releases;
+mod spaces;
 mod team;
 mod updates;
 mod vault_data;
@@ -99,6 +111,15 @@ async fn read<T: DeserializeOwned>(request: RequestBuilder) -> reqwest::Result<T
     request.send().await?.error_for_status()?.json().await
 }
 
+async fn app_version(headers: axum::http::HeaderMap) -> ApiResult<Json<serde_json::Value>> {
+    let version = headers
+        .get("x-magnat-web-build-id")
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| !value.is_empty() && value.len() <= 256)
+        .ok_or_else(|| Error::unavailable("Версия веб-приложения недоступна"))?;
+    Ok(Json(json!({"version": version})))
+}
+
 async fn health(State(app): State<App>) -> impl IntoResponse {
     let ok = app
         .request(Method::HEAD, "/rest/v1/site_admins")
@@ -142,6 +163,7 @@ async fn ready(State(app): State<App>) -> StatusCode {
 fn router(app: App) -> Router {
     Router::new()
         .route("/api/health", get(health))
+        .route("/api/app-version", get(app_version))
         .route("/_ready", get(ready))
         .route("/api/releases/latest", get(releases::latest))
         .route("/api/releases/files/{version}/{asset}", get(releases::file))
@@ -166,12 +188,24 @@ fn router(app: App) -> Router {
         .route("/api/auth/brand", post(brand::login))
         .merge(qr::routes())
         .merge(projects::routes())
+        .merge(finance_reports::routes())
+        .merge(card_migrations::routes())
+        .merge(project_companies::routes())
+        .merge(contract_files::routes())
+        .merge(registry_contracts::routes())
+        .merge(document_templates::routes())
         .merge(project_passwords::routes())
+        .merge(project_inputs::routes())
+        .merge(project_estimates::routes())
+        .merge(project_execution::routes())
+        .merge(project_contracts::routes())
         .merge(project_documents::routes())
         .merge(project_document_archive::routes())
         .merge(team::routes())
+        .merge(spaces::routes())
         .merge(admin::routes())
         .merge(notifications::routes())
+        .merge(meeting_room::routes())
         .merge(office_templates::routes())
         .merge(vaults::routes())
         .merge(personal_vault::routes())

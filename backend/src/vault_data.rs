@@ -190,7 +190,7 @@ pub(crate) fn accounts(value: &mut Value) -> bool {
     })
 }
 
-fn raster(value: &mut Value) -> bool {
+pub(crate) fn raster(value: &mut Value) -> bool {
     static DATA: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^data:image/(?:png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$").unwrap()
     });
