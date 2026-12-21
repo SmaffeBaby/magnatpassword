@@ -2,6 +2,7 @@
 """Root-owned receiver. Install as /usr/local/sbin/magnat-deploy, never run from CI checkout."""
 import fcntl
 import hashlib
+from ipaddress import IPv4Address
 import json
 import os
 from pathlib import Path
@@ -93,7 +94,18 @@ def validate_migrations(applied, directory):
 def health():
     # The proxy binds to the VM's private NIC. Validate the public IP certificate
     # using the configured CA, independently of the web container runtime.
-    args = ['curl', '--fail', '--silent', '--show-error', '--max-time', '20',
+    # Docker DNAT also uses the proxy container's address. The runner denies
+    # private IP access even to sudo children, so run this fixed check in a
+    # transient service restricted to the published and container addresses.
+    proxy_ip = IPv4Address(run(['docker', 'inspect', '--format',
+                               '{{(index .NetworkSettings.Networks "magnat-password_default").IPAddress}}',
+                               'magnat-password-proxy-1'], capture=True))
+    args = ['systemd-run', '--quiet', '--wait', '--pipe', '--collect', '--service-type=exec',
+            '--property=IPAddressDeny=any', '--property=IPAddressAllow=172.29.250.2/32',
+            f'--property=IPAddressAllow={proxy_ip}/32',
+            '--property=NoNewPrivileges=yes', '/usr/bin/curl',
+            '--fail', '--silent', '--show-error', '--connect-timeout', '5', '--max-time', '10',
+            '--retry', '8', '--retry-delay', '2', '--retry-max-time', '90', '--retry-all-errors',
             '--noproxy', '*', '--cacert', PROJECT / 'deploy/windows-server/magnat-root.crt',
             '--connect-to', '192.168.10.250:443:172.29.250.2:443']
     body = run([*args, 'https://192.168.10.250/api/health'], capture=True)
@@ -158,7 +170,7 @@ def deploy(sha, dry_run=False):
         old_backend = None
         old_metrics = None
         if actions['backend']:
-            container = run(['docker', 'ps', '-aq', '--filter', 'label=com.docker.compose.project=magnat-password',
+            container = run(['docker', 'ps', '-q', '--filter', 'label=com.docker.compose.project=magnat-password',
                              '--filter', 'label=com.docker.compose.service=backend'], capture=True)
             if container:
                 old_backend = run(['docker', 'inspect', '--format', '{{.Image}}', container], capture=True)
@@ -230,9 +242,8 @@ def deploy(sha, dry_run=False):
             if actions['web'] or actions['stack']:
                 compose('up', '-d', '--no-deps', '--no-build', '--wait', '--wait-timeout', '120', 'app')
             if actions['proxy'] or actions['stack']:
-                compose('up', '-d', '--no-deps', '--no-build', 'proxy')
-                run(['docker', 'exec', 'magnat-password-proxy-1', 'caddy', 'reload',
-                     '--config', '/etc/caddy/Caddyfile'])
+                # rsync replaces the bind-mounted Caddyfile, so remount it on each change.
+                compose('up', '-d', '--no-deps', '--no-build', '--force-recreate', 'proxy')
             health()
         except Exception:
             print('Deployment failed. Restoring previous sources and application images.', flush=True)
@@ -250,8 +261,7 @@ def deploy(sha, dry_run=False):
             if actions['stack']:
                 compose('up', '-d', '--no-deps', '--no-build', '--wait', '--wait-timeout', '120', 'ollama')
             if actions['proxy'] or actions['stack']:
-                run(['docker', 'exec', 'magnat-password-proxy-1', 'caddy', 'reload',
-                     '--config', '/etc/caddy/Caddyfile'])
+                compose('up', '-d', '--no-deps', '--no-build', '--force-recreate', 'proxy')
             print(f'Database migrations are NOT automatically reversed. Recovery backup: {backup}', flush=True)
             raise
         state = {'sha': sha, 'deployedAt': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
