@@ -141,3 +141,6 @@ volumes:
 networks:
   backend-cache:
     internal: true
+    ipam:
+      config:
+        - subnet: ${MAGNAT_BACKEND_CACHE_SUBNET:-10.250.247.0/28}
