@@ -90,7 +90,9 @@ services:
       timeout: 3s
       retries: 5
   backend:
-    build: ./backend
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
     restart: unless-stopped
     environment:
       NUXT_SUPABASE_URL: http://api-gw:8000
@@ -98,6 +100,7 @@ services:
       NUXT_RELEASES_DIRECTORY: ${NUXT_RELEASES_DIRECTORY:-/releases}
       NUXT_RELEASES_BUILD_TOKEN: ${NUXT_RELEASES_BUILD_TOKEN:-}
       MAGNAT_REDIS_URL: redis://redis:6379
+      NUXT_OLLAMA_URL: http://ollama:11434
       NUXT_SHARED_VAULT_KEY: ${NUXT_SHARED_VAULT_KEY:-}
     depends_on:
       migrate:

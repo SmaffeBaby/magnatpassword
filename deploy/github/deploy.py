@@ -44,7 +44,9 @@ def plan(paths, initial=False):
         if path == 'Dockerfile' or path in {'package.json', 'package-lock.json', 'nuxt.config.ts',
                                           'content.config.ts', 'tsconfig.json', '.dockerignore'}:
             web = True
-        if path.startswith('backend/'):
+        if path.startswith(('backend/', 'scripts/templates/')) or path in {
+                '.dockerignore', 'scripts/finance-report.py', 'scripts/project-estimate.py',
+                'scripts/project-execution.py'}:
             backend = True
         if path.startswith(('app/', 'server/', 'shared/', 'modules/', 'i18n/', 'public/')):
             web = True
@@ -166,7 +168,7 @@ def deploy(sha, dry_run=False):
             if container:
                 old_backend = run(['docker', 'inspect', '--format', '{{.Image}}', container], capture=True)
             run(['docker', 'build', '--label', f'org.opencontainers.image.revision={sha}',
-                 '-t', f'magnat-password-backend:{sha}', revision / 'backend'])
+                 '-f', revision / 'backend/Dockerfile', '-t', f'magnat-password-backend:{sha}', revision])
         # A second push during compilation must not make this job deploy an obsolete revision.
         git('fetch', '--no-tags', 'origin', '+refs/heads/main:refs/heads/main', capture=False)
         if sha != git('rev-parse', 'refs/heads/main'):

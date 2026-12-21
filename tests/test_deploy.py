@@ -45,6 +45,8 @@ class DeploymentPlanTests(unittest.TestCase):
         self.assertEqual(deploy.plan(['supabase/volumes/api/kong.yml'])['restart'], ['api-gw'])
         self.assertTrue(deploy.plan(['deploy/windows-server/Caddyfile'])['proxy'])
         self.assertTrue(deploy.plan(['scripts/finance-report.py'])['web'])
+        self.assertTrue(deploy.plan(['scripts/finance-report.py'])['backend'])
+        self.assertTrue(deploy.plan(['scripts/templates/estimate-layout.json'])['backend'])
 
     def test_changed_or_deleted_applied_migration_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:

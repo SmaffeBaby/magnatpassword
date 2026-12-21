@@ -141,7 +141,7 @@ pub(crate) struct Row {
     updated_at: String,
     created_by: Option<String>,
     last_changed_by: Option<String>,
-    permission: String,
+    pub(crate) permission: String,
     can_manage: bool,
     default_permission: Option<String>,
     members: Option<Vec<Value>>,
@@ -165,7 +165,7 @@ impl Row {
     pub(crate) fn metadata(&self, app: &App, project: &str) -> ApiResult<Metadata> {
         app.open(self.encrypted_data.clone(), &context(project, &self.id), 1)
     }
-    fn serialize(&self, app: &App, project: &str) -> ApiResult<Value> {
+    pub(crate) fn serialize(&self, app: &App, project: &str) -> ApiResult<Value> {
         let metadata = self.metadata(app, project)?;
         Ok(json!({
             "name": metadata.name, "description": metadata.description, "tags": metadata.tags,
@@ -742,7 +742,18 @@ pub(crate) async fn form(body: Result<Multipart, MultipartRejection>) -> ApiResu
             file = Some((name, media, bytes));
         } else if matches!(
             key.as_str(),
-            "revision" | "folderId" | "saveToDocuments" | "blockId" | "cardId" | "fileId" | "kind"
+            "revision"
+                | "folderId"
+                | "saveToDocuments"
+                | "blockId"
+                | "cardId"
+                | "fileId"
+                | "kind"
+                | "source"
+                | "token"
+                | "targetId"
+                | "projectId"
+                | "vaultId"
         ) && !fields.contains_key(&key)
         {
             let value = field

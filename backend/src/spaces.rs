@@ -27,6 +27,7 @@ pub(crate) fn routes() -> Router<App> {
     Router::new()
         .route("/api/spaces", get(directory))
         .route("/api/projects/{id}/spaces", get(list).post(mutate))
+        .route("/api/projects/{id}/spaces/thumbnail", get(thumbnail))
         .route("/api/projects/{id}/spaces/erase", post(erase))
         .route("/api/projects/{id}/spaces/group", post(group_action))
         .route("/api/projects/{id}/spaces/export", get(export))
@@ -1234,4 +1235,297 @@ async fn import(
     };
     commit_assets(&app, function, args, &assets).await?;
     Ok(Json(json!({"id":space})))
+}
+
+#[derive(Deserialize)]
+struct ThumbnailQuery {
+    space: String,
+    file: String,
+    asset: Option<String>,
+    detail: Option<String>,
+    sheet: Option<String>,
+    rows: Option<usize>,
+    columns: Option<usize>,
+}
+async fn thumbnail(
+    State(app): State<App>,
+    user: Account,
+    Path(project): Path<String>,
+    Query(q): Query<ThumbnailQuery>,
+) -> ApiResult<Json<Value>> {
+    access(&app, user.id, &project, &q.space, false).await?;
+    let id = docs::file_id(&q.file)?;
+    let rows = q.rows.unwrap_or(5);
+    let cols = q.columns.unwrap_or(2);
+    if !(1..=50).contains(&rows)
+        || !(1..=20).contains(&cols)
+        || q.sheet
+            .as_ref()
+            .is_some_and(|s| !vd::text(&json!(s), 1, 255))
+    {
+        return Err(Error(
+            StatusCode::BAD_REQUEST,
+            "Некорректные параметры предпросмотра таблицы",
+        ));
+    }
+    let missing = || Error(StatusCode::NOT_FOUND, "Файл недоступен");
+    let (path, name) = if q.asset.as_deref() == Some("true") {
+        let rows = asset_rows(&app, &q.space, Some(id))
+            .await
+            .map_err(|_| missing())?;
+        let row = rows.first().ok_or_else(missing)?;
+        let data = asset_metadata(&app, &q.space, row)?;
+        (
+            row["path"].as_str().ok_or_else(missing)?.to_owned(),
+            data["name"].as_str().ok_or_else(missing)?.to_owned(),
+        )
+    } else {
+        let row = docs::one(&app, user.id, &project, id).await?;
+        let name = row.metadata(&app, &project)?.name;
+        (row.path, name)
+    };
+    let bytes = docs::collected(docs::fetch_file(&app, &path).await?).await?;
+    let extension = name.rsplit('.').next().unwrap_or("").to_lowercase();
+    let detail = q.detail.as_deref() == Some("true");
+    let value = if matches!(
+        extension.as_str(),
+        "xlsx" | "xls" | "xlsm" | "ods" | "csv" | "tsv"
+    ) {
+        let sheet = q.sheet;
+        tokio::task::spawn_blocking(move || {
+            spreadsheet_preview(bytes, &extension, sheet.as_deref(), rows, cols, detail)
+        })
+        .await
+        .map_err(|_| Error::unavailable("Не удалось подготовить таблицу"))??
+    } else if matches!(
+        extension.as_str(),
+        "docx"
+            | "doc"
+            | "docm"
+            | "dotx"
+            | "odt"
+            | "rtf"
+            | "txt"
+            | "md"
+            | "pdf"
+            | "pptx"
+            | "ppt"
+            | "odp"
+    ) {
+        image_preview(bytes, &extension, detail).await?
+    } else {
+        json!({"kind":"unavailable"})
+    };
+    Ok(Json(value))
+}
+fn spreadsheet_preview(
+    bytes: Bytes,
+    extension: &str,
+    requested: Option<&str>,
+    rows: usize,
+    cols: usize,
+    detail: bool,
+) -> ApiResult<Value> {
+    use calamine::Reader;
+    let failure = || Error::unavailable("Не удалось подготовить таблицу");
+    let max_rows = if detail { 50 } else { rows };
+    let max_cols = if detail { cols.max(12) } else { cols };
+    if matches!(extension, "csv" | "tsv") {
+        let text = String::from_utf8_lossy(&bytes);
+        let delim = if extension == "tsv" {
+            '\t'
+        } else if text.lines().next().unwrap_or("").matches(';').count()
+            > text.lines().next().unwrap_or("").matches(',').count()
+        {
+            ';'
+        } else {
+            ','
+        };
+        let mut cells = Vec::new();
+        let mut row = Vec::new();
+        let mut cell = String::new();
+        let mut quoted = false;
+        let mut chars = text.trim_start_matches('\u{feff}').chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '"' {
+                if quoted && chars.peek() == Some(&'"') {
+                    chars.next();
+                    cell.push('"');
+                } else {
+                    quoted = !quoted;
+                }
+            } else if !quoted && (c == delim || c == '\n' || c == '\r') {
+                row.push(docs::truncated(&cell, 200));
+                cell.clear();
+                if c != delim {
+                    if c == '\r' && chars.peek() == Some(&'\n') {
+                        chars.next();
+                    }
+                    cells.push(std::mem::take(&mut row));
+                    if cells.len() >= max_rows {
+                        break;
+                    }
+                }
+            } else if cell.len() < 1000 {
+                cell.push(c);
+            }
+        }
+        if cells.len() < max_rows && (!cell.is_empty() || !row.is_empty()) {
+            row.push(docs::truncated(&cell, 200));
+            cells.push(row);
+        }
+        let row_count = if detail { cells.len().max(1) } else { max_rows };
+        let col_count = if detail {
+            cells
+                .iter()
+                .map(Vec::len)
+                .max()
+                .unwrap_or(1)
+                .clamp(1, max_cols)
+        } else {
+            max_cols
+        };
+        let data: Vec<_> = (0..row_count)
+            .map(|r| {
+                (0..col_count)
+                    .map(|c| {
+                        cells
+                            .get(r)
+                            .and_then(|row| row.get(c))
+                            .cloned()
+                            .unwrap_or_default()
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        return Ok(json!({"kind":"cells","rows":data,"sheets":["Sheet1"],"sheet":"Sheet1"}));
+    }
+    if let Ok(mut zip) = zip::ZipArchive::new(std::io::Cursor::new(&bytes[..])) {
+        let mut size = 0u64;
+        for i in 0..zip.len() {
+            let entry = zip.by_index(i).map_err(|_| failure())?;
+            size = size.saturating_add(entry.size());
+            if size > 128 * 1024 * 1024 {
+                return Err(failure());
+            }
+        }
+    }
+    let mut workbook =
+        calamine::open_workbook_auto_from_rs(std::io::Cursor::new(bytes)).map_err(|_| failure())?;
+    let sheets = workbook.sheet_names();
+    let Some(sheet) = requested
+        .filter(|s| sheets.iter().any(|name| name == s))
+        .or_else(|| sheets.first().map(String::as_str))
+    else {
+        return Ok(json!({"kind":"unavailable"}));
+    };
+    let range = workbook.worksheet_range(sheet).map_err(|_| failure())?;
+    let (start_r, start_c) = if detail {
+        range.start().unwrap_or_default()
+    } else {
+        (0, 0)
+    };
+    let row_count = if detail {
+        range.height().clamp(1, max_rows)
+    } else {
+        max_rows
+    };
+    let cols_count = if detail {
+        range.width().clamp(1, max_cols)
+    } else {
+        max_cols
+    };
+    let cells: Vec<_> = (0..row_count)
+        .map(|r| {
+            (0..cols_count)
+                .map(|c| {
+                    range
+                        .get_value((start_r + r as u32, start_c + c as u32))
+                        .map(|cell| docs::truncated(&cell.to_string(), 200))
+                        .unwrap_or_default()
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    Ok(json!({"kind":"cells","rows":cells,"sheets":sheets,"sheet":sheet}))
+}
+static PREVIEW: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+struct PreviewDirectory(std::path::PathBuf);
+impl Drop for PreviewDirectory {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+async fn image_preview(bytes: Bytes, extension: &str, detail: bool) -> ApiResult<Value> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use std::{process::Stdio, time::Duration};
+    use tokio::process::Command;
+    let failure = || Error::unavailable("Не удалось подготовить миниатюру");
+    let _permit = PREVIEW
+        .try_acquire()
+        .map_err(|_| Error::unavailable("Миниатюра готовится, повторите позже"))?;
+    let path = std::env::temp_dir().join(format!("space-thumb-{}", Uuid::new_v4()));
+    tokio::fs::create_dir(&path).await.map_err(|_| failure())?;
+    let dir = PreviewDirectory(path);
+    let source = dir.0.join(format!("source.{extension}"));
+    tokio::fs::write(&source, bytes)
+        .await
+        .map_err(|_| failure())?;
+    let home = &dir.0;
+    let run = |mut command: Command, seconds: u64| async move {
+        command
+            .env_clear()
+            .env(
+                "PATH",
+                std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into()),
+            )
+            .env("LANG", "C.UTF-8")
+            .env("HOME", home)
+            .env("SAL_USE_VCLPLUGIN", "svp")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+        let status = tokio::time::timeout(Duration::from_secs(seconds), command.status())
+            .await
+            .map_err(|_| failure())?
+            .map_err(|_| failure())?;
+        if !status.success() {
+            return Err(failure());
+        }
+        Ok::<_, Error>(())
+    };
+    if extension != "pdf" {
+        let mut command = Command::new("libreoffice");
+        command
+            .arg("--headless")
+            .arg(format!(
+                "-env:UserInstallation=file://{}/profile",
+                dir.0.display()
+            ))
+            .args(["--convert-to", "pdf", "--outdir"])
+            .arg(&dir.0)
+            .arg(&source);
+        run(command, 40).await?;
+    }
+    let mut command = Command::new("pdftoppm");
+    command
+        .args([
+            "-f",
+            "1",
+            "-singlefile",
+            "-scale-to",
+            if detail { "1600" } else { "650" },
+            "-png",
+        ])
+        .arg(dir.0.join("source.pdf"))
+        .arg(dir.0.join("preview"));
+    run(command, 15).await?;
+    let png = tokio::fs::read(dir.0.join("preview.png"))
+        .await
+        .map_err(|_| failure())?;
+    if png.len() > 10 * 1024 * 1024 || !png.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Err(failure());
+    }
+    Ok(json!({"kind":"image","src":format!("data:image/png;base64,{}",STANDARD.encode(png))}))
 }

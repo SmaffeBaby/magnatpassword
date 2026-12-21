@@ -1,4 +1,6 @@
 mod admin;
+mod assistant;
+mod assistant_chat;
 mod auth;
 mod brand;
 mod card_migrations;
@@ -9,6 +11,7 @@ mod chats;
 mod contract_files;
 mod crypto;
 mod devices;
+mod document_exports;
 mod document_templates;
 mod finance_reports;
 mod kaban;
@@ -16,11 +19,13 @@ mod kaban_files;
 mod kaban_history;
 mod meeting_room;
 mod notifications;
+mod office_files;
 mod office_templates;
 mod password_reset;
 mod personal_vault;
 mod postgrest;
 mod profile;
+mod project_closing;
 mod project_companies;
 mod project_contracts;
 mod project_document_archive;
@@ -29,14 +34,17 @@ mod project_estimates;
 mod project_execution;
 mod project_inputs;
 mod project_passwords;
+mod project_process;
 mod projects;
 mod qr;
 mod registry_contracts;
 mod releases;
+mod renderers;
 mod spaces;
 mod team;
 mod updates;
 mod vault_data;
+mod vault_sources;
 mod vaults;
 
 use std::{env, io, net::SocketAddr, path::PathBuf, time::Duration};
@@ -188,16 +196,21 @@ fn router(app: App) -> Router {
         .route("/api/auth/brand", post(brand::login))
         .merge(qr::routes())
         .merge(projects::routes())
+        .merge(assistant::routes())
+        .merge(assistant_chat::routes())
         .merge(finance_reports::routes())
         .merge(card_migrations::routes())
         .merge(project_companies::routes())
         .merge(contract_files::routes())
         .merge(registry_contracts::routes())
         .merge(document_templates::routes())
+        .merge(document_exports::routes())
         .merge(project_passwords::routes())
         .merge(project_inputs::routes())
         .merge(project_estimates::routes())
         .merge(project_execution::routes())
+        .merge(project_closing::routes())
+        .merge(project_process::routes())
         .merge(project_contracts::routes())
         .merge(project_documents::routes())
         .merge(project_document_archive::routes())
@@ -207,6 +220,7 @@ fn router(app: App) -> Router {
         .merge(notifications::routes())
         .merge(meeting_room::routes())
         .merge(office_templates::routes())
+        .merge(office_files::routes())
         .merge(vaults::routes())
         .merge(personal_vault::routes())
         .merge(cards::routes())

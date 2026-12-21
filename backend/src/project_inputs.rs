@@ -33,10 +33,10 @@ pub(crate) fn routes() -> Router<App> {
         )
 }
 
-struct Inputs {
-    revision: i64,
+pub(crate) struct Inputs {
+    pub(crate) revision: i64,
     updated_at: Value,
-    cards: Vec<Value>,
+    pub(crate) cards: Vec<Value>,
 }
 impl Inputs {
     fn response(self) -> Json<Value> {
@@ -53,7 +53,7 @@ impl Inputs {
     }
 }
 
-async fn load(app: &App, actor: Uuid, id: &str, write: bool) -> ApiResult<Inputs> {
+pub(crate) async fn load(app: &App, actor: Uuid, id: &str, write: bool) -> ApiResult<Inputs> {
     let project = docs::project_id(id)?;
     let result = postgrest::rpc(
         app,
@@ -93,7 +93,7 @@ async fn load(app: &App, actor: Uuid, id: &str, write: bool) -> ApiResult<Inputs
     })
 }
 
-async fn save(
+pub(crate) async fn save(
     app: &App,
     actor: Uuid,
     id: &str,

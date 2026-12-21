@@ -85,7 +85,26 @@ try {
   const file = attached.cards[0].attachments[0]
   assert.equal(await (await req(owner, inputPath + '/file?file=' + file.id)).text(), 'attachment content')
   await req(member, inputPath + '/file?file=' + file.id, 'GET', undefined, 404)
-  const removed = await json(owner, inputPath, 'DELETE', { revision: attached.revision, id: card.id, attachmentId: file.id })
+  const source = { kind: 'input', projectId: project, fileId: file.id }
+  const officePath = '/office/file?source=' + encodeURIComponent(JSON.stringify(source))
+  const info = await json(owner, officePath)
+  assert.equal(info.canEdit, true)
+  assert.equal(await (await req(owner, officePath + '&content=1&token=' + info.token)).text(), 'attachment content')
+  await req(owner, officePath + '&content=1&token=stale', 'GET', undefined, 409)
+  const replaced = await json(owner, '/office/file', 'PUT', form({ source: JSON.stringify(source), token: info.token }, 'updated attachment'))
+  assert.notEqual(replaced.source.fileId, file.id)
+  assert.equal(await (await req(owner, inputPath + '/file?file=' + replaced.source.fileId)).text(), 'updated attachment')
+  const currentInputs = await json(owner, inputPath)
+  const editResponse = await json(owner, '/assistant/edit', 'POST', { kind: 'project', targetId: `${project}/input/${card.id}`, field: 'title', value: 'Входные данные обновлены', revision: currentInputs.revision })
+  assert.match(editResponse.message, /сохранено/)
+  const editedInputs = await json(owner, inputPath)
+  assert.equal(editedInputs.cards[0].title, 'Входные данные обновлены')
+  await json(owner, '/assistant/upload', 'POST', form({ projectId: project, targetId: `input:${card.id}`, revision: String(editedInputs.revision) }, 'assistant attachment', 'file', 'assistant.txt'))
+  const uploadedInputs = await json(owner, inputPath)
+  const assistantFile = uploadedInputs.cards[0].attachments.find(f => f.name === 'assistant.txt')
+  assert.ok(assistantFile)
+  const afterAssistant = await json(owner, inputPath, 'DELETE', { revision: uploadedInputs.revision, id: card.id, attachmentId: assistantFile.id })
+  const removed = await json(owner, inputPath, 'DELETE', { revision: afterAssistant.revision, id: card.id, attachmentId: replaced.source.fileId })
   assert.equal(removed.cards[0].attachments.length, 0)
   assert.equal((await json(owner, inputPath, 'DELETE', { revision: removed.revision, id: card.id })).cards.length, 0)
 
@@ -93,9 +112,12 @@ try {
   const space = randomUUID(), note = randomUUID(), document = randomUUID(), stroke = randomUUID()
   await json(owner, spaces, 'POST', { space, id: space, action: 'create', data: { name: 'Тест доски' } })
   assert.ok((await json(owner, '/spaces')).find(row => row.id === project).spaces.some(row => row.id === space))
-  const asset = (await json(owner, spaces + '/' + space + '/files', 'POST', form({}, 'space attachment'))).id
+  const asset = (await json(owner, spaces + '/' + space + '/files', 'POST', form({}, 'space attachment', 'file', 'fixture.csv', 'text/csv'))).id
   assert.equal(await (await req(owner, spaces + '/' + space + '/files/' + asset)).text(), 'space attachment')
   assert.ok((await json(owner, spaces + '/' + space + '/files')).some(row => row.id === asset))
+  const preview = await json(owner, spaces + '/thumbnail?space=' + space + '&file=' + asset + '&asset=true')
+  assert.equal(preview.kind, 'cells')
+  assert.equal(preview.rows[0][0], 'space attachment')
   await req(member, spaces + '/' + space + '/files/' + asset, 'GET', undefined, 403)
   await json(owner, spaces, 'POST', { space, id: note, action: 'put', data: { kind: 'note', x: 10, y: 20, text: 'Текст' } })
   await json(owner, spaces, 'POST', { space, id: document, action: 'put', data: { kind: 'document', x: 50, y: 20, assetId: asset } })
@@ -170,7 +192,65 @@ try {
   const closing = await json(owner, `/projects/${project}/closing`)
   assert.deepEqual(closing.execution.state, execution.state)
   assert.equal(closing.execution.contracts[0].amount, 1200)
+  const closePath = `/projects/${project}/closing`
+  const defaultDoc = prefix => ({ number: prefix + contractInput.code, date: contractInput.deadline, title: null, body: null })
+  const kit = { contractId: contract.id, act: defaultDoc('АП-'), upd: { enabled: true, document: defaultDoc('УПД-') }, confirmations: { contractSigned: true, appendicesSigned: false, advancePaid: false, fulfilled: false, actSigned: false, updSigned: false }, deadlines: {} }
+  const closingWrite = { revision: closing.revision, estimateRevision: closing.estimateRevision, executionRevision: closing.executionRevision, state: { ...closing.state, kits: [kit] } }
+  if (process.env.LEGACY_TEST_APP_URL) {
+    const response = await fetch(process.env.LEGACY_TEST_APP_URL + '/api' + closePath, { method: 'PUT', headers: { Authorization: `Bearer ${owner.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(closingWrite) })
+    assert.equal(response.status, 200, await response.text())
+  } else await json(owner, closePath, 'PUT', closingWrite)
+  const confirmed = await json(owner, closePath)
+  assert.equal(confirmed.state.kits[0].confirmations.contractSigned, true)
+  assert.equal(confirmed.audit[contract.id].contractSigned.by, owner.id)
+  const progress = await json(owner, `/projects/${project}/progress`)
+  assert.equal(progress.contracts[0].done, 1)
+  const processMap = await json(owner, `/projects/${project}/process-map`)
+  assert.equal(processMap.contracts[0].documents.length, 3)
+  assert.equal(processMap.contracts[0].checks.find(c => c.key === 'contractSigned').confirmed, true)
+  for (const [path, body] of [
+    [`/projects/${project}/estimate-export`, { format: 'xlsx', view: { hiddenRows: [], hiddenColumns: [] } }],
+    [`/projects/${project}/contracts/export`, { format: 'xlsx' }],
+    ['/projects/companies/export', { format: 'xlsx', isOwnLegalEntity: false }],
+    [`/projects/${project}/execution/export`, { format: 'docx', kind: 'contract', contractId: contract.id }],
+    [`/projects/${project}/closing/export`, { format: 'docx', kind: 'act', contractId: contract.id }]
+  ]) {
+    const exported = await req(owner, path, 'POST', body)
+    assert.equal(Buffer.from(await exported.arrayBuffer()).subarray(0, 4).toString('hex'), '504b0304')
+  }
+  if (process.env.TEST_PDF_RENDERING === '1') {
+    for (const [path, body] of [
+      [`/projects/${project}/estimate-export`, { format: 'pdf', view: { hiddenRows: [], hiddenColumns: [] } }],
+      [`/projects/${project}/closing/export`, { format: 'pdf', kind: 'act', contractId: contract.id }]
+    ]) {
+      const pdf = await req(owner, path, 'POST', body)
+      assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0, 5).toString(), '%PDF-')
+    }
+  }
+  const context = await json(owner, `/assistant/context?projectId=${project}`)
+  assert.equal(context.project.id, project)
+  const targets = await json(owner, `/assistant/edit-targets?kind=project&projectId=${project}`)
+  assert.ok(targets.targets.some(target => target.id === `${project}/details`))
+  const answer = await json(owner, '/assistant/chat', 'POST', { messages: [{ role: 'user', content: 'Посчитай 12 * 8' }] })
+  assert.match(answer.message, /96/)
+  const streamed = await req(owner, '/assistant/chat', 'POST', { stream: true, messages: [{ role: 'user', content: 'Спасибо' }] })
+  assert.match(await streamed.text(), /"type":"reply"/)
+  if (process.env.TEST_ASSISTANT_MODEL === '1') {
+    const modelAnswer = await json(owner, '/assistant/chat', 'POST', { messages: [{ role: 'user', content: 'Привет! Расскажи, как пользоваться главной страницей.' }] })
+    assert.ok(typeof modelAnswer.message === 'string' && modelAnswer.message.length > 10)
+  }
+  assert.ok(Array.isArray((await json(owner, '/notifications')).notifications))
+  const board = await json(owner, `/kaban?project=${project}`)
+  const category = await json(owner, '/kaban/categories', 'POST', { boardId: board.board.id, revision: 0, data: { name: 'Категория помощника', color: '#222255', parentId: null } })
+  const taskBody = { boardId: board.board.id, stageId: board.board.stages.find(stage => !stage.done).id, categoryIds: [category.id], participantIds: [], revision: 0, data: { title: 'Задача помощника', description: 'Проверка', dueOn: '2031-02-01', todos: [] } }
+  const task = await json(owner, '/assistant/action', 'POST', { ...taskBody, operation: 'create_task' })
+  const storedTask = (await json(owner, `/kaban?project=${project}`)).tasks.find(t => t.id === task.id)
+  assert.equal(storedTask.title, taskBody.data.title)
+  await json(owner, `/kaban/tasks/${task.id}`, 'DELETE', { boardId: board.board.id, revision: storedTask.revision })
   const changedContract = await json(owner, contractsUrl + '/' + contract.id, 'PUT', { estimateRevision: (await json(owner, estimateUrl)).revision, revision: contractRow.revision, contract: { ...contractInput, code: '2' } })
+  const staleClosing = await json(owner, closePath)
+  assert.ok(staleClosing.needsReview.includes(contract.id))
+  await json(owner, closePath, 'PUT', { revision: staleClosing.revision, estimateRevision: staleClosing.estimateRevision, executionRevision: staleClosing.executionRevision, state: { ...staleClosing.state, kits: [] } })
   await json(owner, contractsUrl + '/' + contract.id, 'DELETE', { revision: changedContract.revision, estimateRevision: (await json(owner, estimateUrl)).revision })
   const cleared = await json(owner, estimateUrl, 'PUT', { revision: (await json(owner, estimateUrl)).revision, items: [] })
   const unlinked = await json(owner, companiesUrl, 'DELETE', { catalogId: company, revision: cleared.revision })
@@ -185,6 +265,8 @@ try {
   const registryUrl = '/contract-register/standalone/' + registry
   const updatedRegistry = await json(owner, registryUrl, 'PUT', { ...standalone, revision: createdRegistry.revision, notes: 'Редакция' })
   assert.equal((await json(owner, registryUrl)).contract.notes, 'Редакция')
+  const registryExport = await req(owner, registryUrl + '/export', 'POST', { format: 'xlsx' })
+  assert.equal(Buffer.from(await registryExport.arrayBuffer()).subarray(0, 4).toString('hex'), '504b0304')
   assert.ok((await json(member, '/contract-register?q=' + run)).contracts.some(row => row.id === registry))
   assert.ok((await json(owner, '/contract-register/calendar?month=2030-01&q=' + run)).contracts.some(row => row.id === registry))
   const registryFileId = randomUUID()
@@ -245,6 +327,11 @@ try {
   assert.ok(relationship.entry.links.some(link => link.targetEntryId === migratedCard.entry.id))
   assert.equal(relationship.entry.password, '')
   assert.equal((await json(owner, '/personal-vault')).data.entries[0].password, credential.password)
+  const credentials = await json(owner, '/assistant/edit-targets?kind=credential')
+  const credentialTarget = credentials.targets.find(t => t.id === `personal/${credential.id}`)
+  assert.equal(credentialTarget.fields.find(f => f.id === 'password').value, '')
+  await json(owner, '/assistant/edit', 'POST', { kind: 'credential', targetId: credentialTarget.id, field: 'notes', value: 'Правка помощника', revision: credentialTarget.revision })
+  assert.equal((await json(owner, '/personal-vault')).data.entries[0].notes, 'Правка помощника')
 
   const report = randomUUID()
   const pdf = Buffer.from('%PDF-1.7\nSynthetic fixture\n%%EOF\n')
@@ -259,6 +346,12 @@ try {
   await json(member, '/finance-reports/' + report, 'DELETE', undefined, 404)
   await json(owner, '/finance-reports/' + report, 'DELETE')
   assert.equal((await json(owner, '/finance-reports')).total, 0)
+  if (process.env.TEST_PDF_RENDERING === '1') {
+    const report = await json(owner, '/finance-reports', 'POST', { title: 'Отчёт миграции', from: '2020-01-01', to: '2029-12-31', vaultIds: ['personal'], currency: 'all', search: '' })
+    assert.equal(report.paymentCount, 1)
+    assert.equal(Buffer.from(await (await req(owner, '/finance-reports/' + report.id)).arrayBuffer()).subarray(0, 5).toString(), '%PDF-')
+    await json(owner, '/finance-reports/' + report.id, 'DELETE')
+  }
   console.log(`Team, project inputs, catalogs, meeting and reports: ${checks} HTTP checks passed.`)
 } finally {
   if (booking) assert.ifError((await service.from('meeting_room_bookings').delete().eq('id', booking).eq('creator_id', owner.id)).error)
