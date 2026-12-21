@@ -1,1 +1,1 @@
-export default defineEventHandler(readPasswordResetInbox)
+export default rustBackendHandler

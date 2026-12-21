@@ -16,7 +16,6 @@ export const profileWorkStateSchema = z.object({
 function profileWorkState(row: { work_status?: string | null; workload?: number | null; mood?: number | null }): ProfileWorkState {
  return { status: row.work_status ?? null, workload: row.workload ?? null, mood: row.mood ?? null }
 }
-export const unitSchema = z.object({ id:z.uuid().optional(), name:z.string().trim().min(1).max(80), kind:z.enum(['company','department','role']), parentId:z.uuid().nullable(), brand:z.enum(['magnat','light']).nullable().optional() }).strict()
 type Context = Awaited<ReturnType<typeof requireSharedUser>>
 export async function teamUnits(context:Context):Promise<TeamUnit[]> {
  const {data,error}=await context.client.from('team_units').select('*').order('name')

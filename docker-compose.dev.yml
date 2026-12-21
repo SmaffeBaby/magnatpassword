@@ -1,10 +1,16 @@
 # Use after the local HTTPS Compose file.
 services:
+  proxy:
+    environment:
+      MAGNAT_APP_UPSTREAM: app:3000
   app:
+    env_file: .env
     image: magnat-password-app-dev
     build:
       target: development
     environment:
+      NUXT_SUPABASE_URL: http://api-gw:8000
+      NUXT_RUST_BACKEND_URL: http://backend:3100
       MAGNAT_DOCKER_DEV: '1'
       NODE_ENV: development
       NODE_OPTIONS: --max-old-space-size=1536

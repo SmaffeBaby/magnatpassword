@@ -1,1 +1,1 @@
-export default defineEventHandler(event => verifyPasswordReset(event))
+export default rustBackendHandler

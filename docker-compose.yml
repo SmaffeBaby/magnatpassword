@@ -59,8 +59,10 @@ services:
       storage:
         condition: service_healthy
   metrics:
-    image: node:24-alpine
-    command: ['node', '/collector/admin-metrics.mjs']
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: metrics
     restart: unless-stopped
     network_mode: none
     read_only: true
@@ -70,7 +72,6 @@ services:
     environment:
       METRICS_COMPOSE_PROJECT: ${COMPOSE_PROJECT_NAME:-magnat-password}
     volumes:
-      - ./scripts/admin-metrics.mjs:/collector/admin-metrics.mjs:ro
       - type: bind
         source: /var/run/docker.sock
         target: /var/run/docker.sock
@@ -78,20 +79,38 @@ services:
         bind:
           create_host_path: false
       - metrics-data:/metrics
-  app:
-    build: .
+  redis:
+    image: redis:8-alpine
     restart: unless-stopped
-    env_file: .env
+    command: ['redis-server', '--save', '', '--appendonly', 'no', '--maxmemory', '96mb', '--maxmemory-policy', 'noeviction']
+    mem_limit: 160m
+    networks: [backend-cache]
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 3s
+      retries: 5
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
     environment:
       NUXT_SUPABASE_URL: http://api-gw:8000
-      NITRO_HOST: 0.0.0.0
-      NITRO_PORT: 3000
+      NUXT_SUPABASE_SERVICE_ROLE_KEY: ${NUXT_SUPABASE_SERVICE_ROLE_KEY}
+      NUXT_RELEASES_DIRECTORY: ${NUXT_RELEASES_DIRECTORY:-/releases}
+      NUXT_RELEASES_BUILD_TOKEN: ${NUXT_RELEASES_BUILD_TOKEN:-}
+      MAGNAT_REDIS_URL: redis://redis:6379
       NUXT_OLLAMA_URL: http://ollama:11434
+      NUXT_SHARED_VAULT_KEY: ${NUXT_SHARED_VAULT_KEY:-}
     depends_on:
       migrate:
         condition: service_completed_successfully
       api-gw:
         condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks: [default, backend-cache]
     volumes:
       - metrics-data:/metrics:ro
       - type: bind
@@ -100,8 +119,25 @@ services:
         read_only: true
         bind:
           create_host_path: false
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      NUXT_PUBLIC_SUPABASE_URL: /supabase
+      NUXT_PUBLIC_SUPABASE_ANON_KEY: ${NUXT_PUBLIC_SUPABASE_ANON_KEY:?Set the public Supabase anonymous key}
+      MAGNAT_SERVER_URL: ${MAGNAT_SERVER_URL:-}
+    depends_on:
+      backend:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      api-gw:
+        condition: service_healthy
     ports:
       - '0.0.0.0:3003:3000'
 volumes:
   metrics-data:
   ollama-models:
+networks:
+  backend-cache:
+    internal: true

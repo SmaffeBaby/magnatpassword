@@ -1,0 +1,17 @@
+{
+  "templates": {
+    "contract": {
+      "title": "Договор № {{contractNumber}}",
+      "body": "Дата договора: {{contractDate}}\n\n{{seller}}, в лице {{sellerDirector}}, и {{buyer}}, в лице {{buyerDirector}}, согласовали следующие товары и услуги по проекту «{{project}}».\n\nПредмет договора\n{{positions}}\n\nСтоимость по договору: {{contractAmount}}. В том числе НДС: {{vat}}. Стоимость без НДС: {{net}}.\nСрок исполнения: {{deadline}}.\n\nПорядок оплаты\n{{paymentTerms}}\n\nРеквизиты и подписи сторон\n{{requisites}}\n\nИсполнитель ____________________\nЗаказчик ____________________"
+    },
+    "appendix": {
+      "title": "Приложение № {{number}}",
+      "body": "К договору № {{contractNumber}} от {{contractDate}}\nДата приложения: {{date}}\n\nИсполнитель: {{seller}}\nЗаказчик: {{buyer}}\n\nСпецификация\n{{positions}}\n\nСтоимость: {{amount}}. В том числе НДС: {{vat}}.\nСрок исполнения: {{deadline}}.\n\n{{requisites}}\n\nИсполнитель ____________________\nЗаказчик ____________________"
+    },
+    "invoice": {
+      "title": "Счёт на предоплату № {{number}}",
+      "body": "Дата: {{date}}\nДоговор № {{contractNumber}} от {{contractDate}}\n\nПоставщик: {{seller}}\nПокупатель: {{buyer}}\n\n{{positions}}\n\nПредоплата: {{percent}}% от {{contractAmount}}.\nИтого к оплате: {{amount}}. В том числе НДС: {{vat}}.\n\nРеквизиты сторон\n{{requisites}}\n\nРуководитель ____________________"
+    }
+  },
+  "kits": []
+}

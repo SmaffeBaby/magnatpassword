@@ -1,1 +1,1 @@
-export default defineEventHandler(async event => readAccountAccessSettings(await requireSharedUser(event)))
+export default rustBackendHandler

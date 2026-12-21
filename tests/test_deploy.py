@@ -28,12 +28,16 @@ class StorageMaintenanceTests(unittest.TestCase):
 class DeploymentPlanTests(unittest.TestCase):
     def test_web_change_keeps_database_services_running(self):
         self.assertEqual(deploy.plan(['app/pages/index.vue']),
-                         {'web': True, 'stack': False, 'proxy': False, 'restart': []})
+                         {'web': True, 'backend': False, 'stack': False, 'proxy': False, 'restart': []})
+
+    def test_rust_change_rebuilds_backend_only(self):
+        self.assertEqual(deploy.plan(['backend/src/main.rs']),
+                         {'web': False, 'backend': True, 'stack': False, 'proxy': False, 'restart': []})
 
     def test_native_and_documentation_changes_do_not_rebuild_web(self):
         self.assertEqual(deploy.plan(['README.md', 'src-tauri/src/native_notifications.rs',
                                      'scripts/android.mjs', '.github/workflows/deploy.yml']),
-                         {'web': False, 'stack': False, 'proxy': False, 'restart': []})
+                         {'web': False, 'backend': False, 'stack': False, 'proxy': False, 'restart': []})
 
     def test_configuration_and_gateway_changes_select_required_services(self):
         self.assertTrue(deploy.plan(['docker-compose.server.yml'])['stack'])
@@ -41,6 +45,11 @@ class DeploymentPlanTests(unittest.TestCase):
         self.assertEqual(deploy.plan(['supabase/volumes/api/kong.yml'])['restart'], ['api-gw'])
         self.assertTrue(deploy.plan(['deploy/windows-server/Caddyfile'])['proxy'])
         self.assertTrue(deploy.plan(['scripts/finance-report.py'])['web'])
+        self.assertTrue(deploy.plan(['scripts/finance-report.py'])['backend'])
+        self.assertTrue(deploy.plan(['scripts/templates/estimate-layout.json'])['backend'])
+        self.assertTrue(deploy.plan(['deploy/web/Caddyfile'])['web'])
+        self.assertTrue(deploy.plan(['scripts/prepare-static-web.mjs'])['web'])
+        self.assertTrue(deploy.plan(['backend/src/bin/magnat-metrics.rs'])['backend'])
 
     def test_changed_or_deleted_applied_migration_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:

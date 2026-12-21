@@ -1,1 +1,1 @@
-export default defineEventHandler(event => uploadProjectDocument(event, true))
+export default rustBackendHandler
