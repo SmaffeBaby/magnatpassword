@@ -10,30 +10,36 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 FROM dependencies AS build
-COPY . .
+COPY nuxt.config.ts tsconfig.json content.config.ts ./
+COPY app ./app
+COPY server ./server
+COPY shared ./shared
+COPY modules ./modules
+COPY i18n ./i18n
+COPY public ./public
+COPY scripts/prepare-static-web.mjs ./scripts/prepare-static-web.mjs
 COPY --from=document-editors /editors/public/editors ./public/editors
-RUN NODE_OPTIONS=--max-old-space-size=1536 npm run build
+RUN export MAGNAT_WEB_BUILD_ID="$(node scripts/prepare-static-web.mjs .output/public id)" && \
+    MAGNAT_STATIC_WEB=1 NODE_OPTIONS=--max-old-space-size=1536 npm run generate && \
+    node scripts/prepare-static-web.mjs .output/public
 
-FROM node:24-alpine AS runtime
-RUN apk add --no-cache python3 py3-reportlab font-dejavu libreoffice-writer libreoffice-impress poppler-utils
+# Optional development target for hot reload on a developer machine.
+FROM dependencies AS development
 WORKDIR /app
-EXPOSE 3000
-HEALTHCHECK --interval=30s --timeout=8s --start-period=30s CMD node -e "fetch('http://127.0.0.1:3000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
-
-FROM runtime AS development
-COPY --from=dependencies --chown=node:node /app/package.json /app/package-lock.json ./
-COPY --from=dependencies --chown=node:node /app/node_modules ./node_modules
 COPY --from=document-editors /editors/public/editors /opt/magnat/editors
 RUN chown node:node /app
 USER node
+EXPOSE 3000
+HEALTHCHECK --interval=10s --timeout=8s --start-period=90s CMD node -e "fetch('http://127.0.0.1:3000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 CMD ["npm", "run", "dev:local", "--", "--host", "0.0.0.0", "--port", "3000"]
 
-FROM runtime AS runner
-ENV NODE_ENV=production NITRO_HOST=0.0.0.0 NITRO_PORT=3000
-COPY --from=build --chown=node:node /app/.output ./.output
-COPY --from=build --chown=node:node /app/scripts/finance-report.py ./scripts/finance-report.py
-COPY --from=build --chown=node:node /app/scripts/project-estimate.py ./scripts/project-estimate.py
-COPY --from=build --chown=node:node /app/scripts/project-execution.py ./scripts/project-execution.py
-COPY --from=build --chown=node:node /app/scripts/templates ./scripts/templates
-USER node
-CMD ["node", ".output/server/index.mjs"]
+# Production serves only static files and proxies requests, with no Node runtime.
+FROM caddy:2-alpine AS runner
+RUN apk add --no-cache jq curl
+COPY --from=build /app/.output/public /srv
+COPY --from=build /app/.output/web-build-id /app/.output/script-hashes /etc/magnat/
+COPY deploy/web/Caddyfile /etc/caddy/Caddyfile
+COPY deploy/web/entrypoint.sh /usr/local/bin/magnat-web
+EXPOSE 3000 3001
+HEALTHCHECK --interval=10s --timeout=8s --start-period=10s CMD curl --fail --silent --max-time 5 http://127.0.0.1:3000/api/health >/dev/null
+ENTRYPOINT ["/bin/sh", "/usr/local/bin/magnat-web"]

@@ -59,8 +59,10 @@ services:
       storage:
         condition: service_healthy
   metrics:
-    image: node:24-alpine
-    command: ['node', '/collector/admin-metrics.mjs']
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: metrics
     restart: unless-stopped
     network_mode: none
     read_only: true
@@ -70,7 +72,6 @@ services:
     environment:
       METRICS_COMPOSE_PROJECT: ${COMPOSE_PROJECT_NAME:-magnat-password}
     volumes:
-      - ./scripts/admin-metrics.mjs:/collector/admin-metrics.mjs:ro
       - type: bind
         source: /var/run/docker.sock
         target: /var/run/docker.sock
@@ -121,13 +122,10 @@ services:
   app:
     build: .
     restart: unless-stopped
-    env_file: .env
     environment:
-      NUXT_SUPABASE_URL: http://api-gw:8000
-      NUXT_RUST_BACKEND_URL: http://backend:3100
-      NITRO_HOST: 0.0.0.0
-      NITRO_PORT: 3000
-      NUXT_OLLAMA_URL: http://ollama:11434
+      NUXT_PUBLIC_SUPABASE_URL: /supabase
+      NUXT_PUBLIC_SUPABASE_ANON_KEY: ${NUXT_PUBLIC_SUPABASE_ANON_KEY:?Set the public Supabase anonymous key}
+      MAGNAT_SERVER_URL: ${MAGNAT_SERVER_URL:-}
     depends_on:
       backend:
         condition: service_healthy
@@ -135,14 +133,6 @@ services:
         condition: service_completed_successfully
       api-gw:
         condition: service_healthy
-    volumes:
-      - metrics-data:/metrics:ro
-      - type: bind
-        source: ${MAGNAT_RELEASES_DIR:?Set MAGNAT_RELEASES_DIR to the existing SSD release directory}
-        target: /releases
-        read_only: true
-        bind:
-          create_host_path: false
     ports:
       - '0.0.0.0:3003:3000'
 volumes:

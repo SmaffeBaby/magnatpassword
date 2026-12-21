@@ -5,7 +5,9 @@
 https://192.168.10.250 {
 	tls internal
 	encode zstd gzip
-	reverse_proxy app:3000
+	reverse_proxy {$MAGNAT_APP_UPSTREAM:app:3001} {
+		header_up X-Magnat-Forwarded-Peer {http.request.remote.host}
+	}
 }
 
 # Only the public root certificate is served here. Private keys stay in /data.

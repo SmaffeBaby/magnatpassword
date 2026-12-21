@@ -1,10 +1,14 @@
 import tailwindcss from '@tailwindcss/vite'
 import { copyFile, mkdir } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const webBuildId = process.env.MAGNAT_WEB_BUILD_ID || Date.now().toString(36)
 const native = process.env.MAGNAT_NATIVE === '1'
+const staticWeb = process.env.MAGNAT_STATIC_WEB === '1'
+// Stored user-defined category icons can refer to any icon from the Lucide catalog.
+const staticIcons = staticWeb ? Object.keys(JSON.parse(readFileSync(fileURLToPath(new URL('./node_modules/@iconify-json/lucide/icons.json', import.meta.url)), 'utf8')).icons).map(name => `lucide:${name}`) : []
 const nativeBuildRoot = process.env.MAGNAT_NATIVE_BUILD_ROOT
 const webBuildRoot = !native && process.env.MAGNAT_WEB_BUILD_ROOT
 const swaggerAssetsURL = '/docs/assets'
@@ -20,13 +24,14 @@ async function copySwaggerAssets(dir: string) {
 
 export default defineNuxtConfig({
   ...(webBuildRoot ? { buildDir: `${webBuildRoot}/.nuxt` } : {}),
+  ...(staticWeb ? { ssr: false } : {}),
   ...(native ? { ssr: false, buildDir: nativeBuildRoot ? `${nativeBuildRoot}/.nuxt-native` : '.nuxt-native' } : {}),
   nitro: {
     ...(webBuildRoot ? { output: { dir: `${webBuildRoot}/.output` } } : {}),
     ...(native ? {
       output: { dir: nativeBuildRoot ? `${nativeBuildRoot}/.output-native` : '.output-native' },
       prerender: { crawlLinks: false, routes: ['/'] },
-    } : {
+    } : staticWeb ? { prerender: { crawlLinks: false, routes: ['/'] } } : {
       openAPI: {
         route: '/docs/openapi.json',
         production: 'runtime',
@@ -34,7 +39,7 @@ export default defineNuxtConfig({
         ui: { scalar: false, swagger: false },
       },
     }),
-    experimental: { websocket: true, openAPI: !native },
+    experimental: { websocket: !staticWeb, openAPI: !native && !staticWeb },
   },
   hooks: {
     async 'nitro:config'(nitroConfig) {
@@ -58,13 +63,14 @@ export default defineNuxtConfig({
   devtools: { enabled: false },
   app: { head: { title: 'Magnat', htmlAttrs: { lang: 'ru' }, link: [{ key: 'brand-favicon', rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }], meta: [{ name: 'description', content: 'Личное зашифрованное хранилище паролей' }, { name: 'robots', content: 'noindex, nofollow' }] } },
   css: ['~/assets/css/main.css', '~/assets/css/kaban.css', '~/assets/css/native.css'],
-  modules: ['./modules/breakpoints', '@nuxt/ui', ...(!native ? ['nuxt-security', '@nuxt/content'] : []), '@pinia/nuxt', '@nuxtjs/i18n'],
+  modules: ['./modules/breakpoints', '@nuxt/ui', ...(!native && !staticWeb ? ['nuxt-security', '@nuxt/content'] : []), '@pinia/nuxt', '@nuxtjs/i18n'],
   experimental: { appManifest: false },
   ui: { fonts: false, colorMode: false },
   icon: {
     customCollections: [{ prefix: 'magnat', dir: './app/assets/icons' }],
-    serverBundle: { collections: ['lucide'] },
-    ...(native ? { clientBundle: { scan: true, includeCustomCollections: true } } : {})
+    serverBundle: staticWeb ? false : { collections: ['lucide'] },
+    ...(staticWeb ? { provider: 'none' as const } : {}),
+    ...(staticWeb ? { clientBundle: { icons: staticIcons, scan: true, includeCustomCollections: true, sizeLimitKb: 2048 } } : native ? { clientBundle: { scan: true, includeCustomCollections: true } } : {})
   },
   routeRules: {
     // Authenticated APIs use validated-account budgets in requireSharedUser.
@@ -108,7 +114,7 @@ export default defineNuxtConfig({
     '/api/**': { headers: { 'Cache-Control': 'no-store' }, security: { corsHandler: false } },
     '/supabase/**': { headers: { 'Cache-Control': 'no-store' }, security: { corsHandler: false } }
   },
-  runtimeConfig: { rustBackendUrl: 'http://127.0.0.1:3100', ollamaUrl: 'http://localhost:11434', releasesDirectory: '', sharedVaultKey: '', supabaseUrl: 'http://localhost:8003', supabaseServiceRoleKey: '', public: { webBuildId, backendOrigin: native ? process.env.MAGNAT_SERVER_URL || 'http://localhost:3003' : '', supabaseUrl: '/supabase', supabaseAnonKey: '' } },
+  runtimeConfig: { rustBackendUrl: 'http://127.0.0.1:3100', ollamaUrl: 'http://localhost:11434', releasesDirectory: '', sharedVaultKey: '', supabaseUrl: 'http://localhost:8003', supabaseServiceRoleKey: '', public: { webBuildId, staticWeb, backendOrigin: native ? process.env.MAGNAT_SERVER_URL || 'http://localhost:3003' : '', supabaseUrl: '/supabase', supabaseAnonKey: '' } },
   security: {
     headers: { contentSecurityPolicy: { 'upgrade-insecure-requests': false, 'connect-src': ["'self'", 'ipc:', 'http://ipc.localhost'], 'img-src': ["'self'", 'data:', 'blob:'], 'frame-ancestors': ["'none'"] }, strictTransportSecurity: false, crossOriginOpenerPolicy: false, originAgentCluster: false },
     rateLimiter: { tokensPerInterval: 300, interval: 300000, driver: { name: 'lruCache' } }

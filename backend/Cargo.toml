@@ -2,6 +2,7 @@
 name = "magnat-backend"
 version = "0.1.0"
 edition = "2024"
+default-run = "magnat-backend"
 
 [dependencies]
 axum = { version = "0.8.9", features = ["multipart"] }

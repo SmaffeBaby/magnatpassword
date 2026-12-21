@@ -42,13 +42,13 @@ def plan(paths, initial=False):
                 path.startswith('supabase/docker-compose') and path.endswith('.yml')):
             stack = True
         if path == 'Dockerfile' or path in {'package.json', 'package-lock.json', 'nuxt.config.ts',
-                                          'content.config.ts', 'tsconfig.json', '.dockerignore'}:
+                                          'content.config.ts', 'tsconfig.json', '.dockerignore', 'scripts/prepare-static-web.mjs'}:
             web = True
         if path.startswith(('backend/', 'scripts/templates/')) or path in {
                 '.dockerignore', 'scripts/finance-report.py', 'scripts/project-estimate.py',
                 'scripts/project-execution.py'}:
             backend = True
-        if path.startswith(('app/', 'server/', 'shared/', 'modules/', 'i18n/', 'public/')):
+        if path.startswith(('app/', 'server/', 'shared/', 'modules/', 'i18n/', 'public/', 'deploy/web/')):
             web = True
         if path.startswith('scripts/') and path.endswith(('.py', '.xml', '.json')):
             web = True
@@ -62,8 +62,6 @@ def plan(paths, initial=False):
             restart.add('functions')
         if path.startswith('supabase/volumes/pooler/'):
             restart.add('supavisor')
-        if path == 'scripts/admin-metrics.mjs':
-            restart.add('metrics')
     return {'web': web, 'backend': backend, 'stack': stack, 'proxy': proxy, 'restart': sorted(restart)}
 
 
@@ -93,20 +91,16 @@ def validate_migrations(applied, directory):
 
 
 def health():
-    ca = (PROJECT / 'deploy/windows-server/magnat-root.crt').read_text()
-    script = """
-const https = require('node:https');
-const tls = require('node:tls');
-const req = https.get({hostname:'proxy', port:443, path:'/api/health',
-  servername:'192.168.10.250', headers:{Host:'192.168.10.250'}, ca:CA,
-  checkServerIdentity: (_, cert) => tls.checkServerIdentity('192.168.10.250', cert)}, r => {
-  let body=''; r.on('data', d => body+=d); r.on('end', () => {
-    try { if(r.statusCode!==200 || !JSON.parse(body).ok) process.exit(1);
-      console.log('HTTPS and database health check passed.'); } catch { process.exit(1); }
-  });
-}); req.setTimeout(15000, () => req.destroy()); req.on('error', e => {console.error(e.message); process.exit(1)});
-""".replace('ca:CA', 'ca:' + json.dumps(ca))
-    run(['docker', 'exec', '-i', 'magnat-password-app-1', 'node', '-'], stdin=script.encode())
+    # The proxy binds to the VM's private NIC. Validate the public IP certificate
+    # using the configured CA, independently of the web container runtime.
+    args = ['curl', '--fail', '--silent', '--show-error', '--max-time', '20',
+            '--noproxy', '*', '--cacert', PROJECT / 'deploy/windows-server/magnat-root.crt',
+            '--connect-to', '192.168.10.250:443:172.29.250.2:443']
+    body = run([*args, 'https://192.168.10.250/api/health'], capture=True)
+    if not json.loads(body).get('ok'):
+        raise RuntimeError('HTTPS or database health check failed.')
+    run([*args, '--output', '/dev/null', 'https://192.168.10.250/'])
+    print('HTTPS, frontend and database health checks passed.', flush=True)
 
 
 def deploy(sha, dry_run=False):
@@ -162,6 +156,7 @@ def deploy(sha, dry_run=False):
             run(['docker', 'build', '--label', f'org.opencontainers.image.revision={sha}',
                  '-t', f'magnat-password-app:{sha}', revision])
         old_backend = None
+        old_metrics = None
         if actions['backend']:
             container = run(['docker', 'ps', '-aq', '--filter', 'label=com.docker.compose.project=magnat-password',
                              '--filter', 'label=com.docker.compose.service=backend'], capture=True)
@@ -169,6 +164,12 @@ def deploy(sha, dry_run=False):
                 old_backend = run(['docker', 'inspect', '--format', '{{.Image}}', container], capture=True)
             run(['docker', 'build', '--label', f'org.opencontainers.image.revision={sha}',
                  '-f', revision / 'backend/Dockerfile', '-t', f'magnat-password-backend:{sha}', revision])
+            metrics_container = run(['docker', 'ps', '-aq', '--filter', 'label=com.docker.compose.project=magnat-password',
+                                     '--filter', 'label=com.docker.compose.service=metrics'], capture=True)
+            if metrics_container:
+                old_metrics = run(['docker', 'inspect', '--format', '{{.Image}}', metrics_container], capture=True)
+            run(['docker', 'build', '--label', f'org.opencontainers.image.revision={sha}', '--target', 'metrics',
+                 '-f', revision / 'backend/Dockerfile', '-t', f'magnat-password-metrics:{sha}', revision])
         # A second push during compilation must not make this job deploy an obsolete revision.
         git('fetch', '--no-tags', 'origin', '+refs/heads/main:refs/heads/main', capture=False)
         if sha != git('rev-parse', 'refs/heads/main'):
@@ -204,6 +205,8 @@ def deploy(sha, dry_run=False):
                                      'ollama-models': 'magnat-password_ollama-models'}.items():
                 if config['volumes'][volume]['name'] != expected:
                     raise RuntimeError(f'Changing the persistent volume {volume} is not supported.')
+            if actions['backend']:
+                run(['docker', 'tag', f'magnat-password-metrics:{sha}', 'magnat-password-metrics:latest'])
             if actions['stack']:
                 ollama = config['services']['ollama']
                 if ollama.get('build'):
@@ -221,7 +224,7 @@ def deploy(sha, dry_run=False):
             if actions['backend']:
                 run(['docker', 'tag', f'magnat-password-backend:{sha}', 'magnat-password-backend:latest'])
             if actions['backend'] or actions['stack']:
-                compose('up', '-d', '--no-deps', '--no-build', '--wait', '--wait-timeout', '120', 'backend')
+                compose('up', '-d', '--no-deps', '--no-build', '--wait', '--wait-timeout', '120', 'backend', 'metrics')
             if actions['web']:
                 run(['docker', 'tag', f'magnat-password-app:{sha}', 'magnat-password-app:latest'])
             if actions['web'] or actions['stack']:
@@ -236,6 +239,9 @@ def deploy(sha, dry_run=False):
             if actions['backend'] and not old_backend:
                 compose('stop', 'backend', 'redis')
             sync(backup / 'source', PROJECT)
+            if old_metrics:
+                run(['docker', 'tag', old_metrics, 'magnat-password-metrics:latest'])
+                compose('up', '-d', '--no-deps', '--no-build', '--wait', '--wait-timeout', '120', 'metrics')
             if old_backend:
                 run(['docker', 'tag', old_backend, 'magnat-password-backend:latest'])
                 compose('up', '-d', '--no-deps', '--no-build', '--wait', '--wait-timeout', '120', 'backend')

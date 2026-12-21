@@ -47,6 +47,9 @@ class DeploymentPlanTests(unittest.TestCase):
         self.assertTrue(deploy.plan(['scripts/finance-report.py'])['web'])
         self.assertTrue(deploy.plan(['scripts/finance-report.py'])['backend'])
         self.assertTrue(deploy.plan(['scripts/templates/estimate-layout.json'])['backend'])
+        self.assertTrue(deploy.plan(['deploy/web/Caddyfile'])['web'])
+        self.assertTrue(deploy.plan(['scripts/prepare-static-web.mjs'])['web'])
+        self.assertTrue(deploy.plan(['backend/src/bin/magnat-metrics.rs'])['backend'])
 
     def test_changed_or_deleted_applied_migration_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:

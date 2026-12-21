@@ -1,0 +1,127 @@
+{
+    auto_https off
+    admin off
+}
+
+(magnat_web) {
+    root * /srv
+    encode zstd gzip
+
+    header {
+        X-Content-Type-Options nosniff
+        X-Frame-Options DENY
+        Referrer-Policy no-referrer
+        Permissions-Policy "camera=(), display-capture=(), fullscreen=(), geolocation=(), microphone=()"
+        Cross-Origin-Resource-Policy same-origin
+        Cross-Origin-Embedder-Policy unsafe-none
+        X-DNS-Prefetch-Control off
+        X-Download-Options noopen
+        X-Permitted-Cross-Domain-Policies none
+        X-XSS-Protection 0
+        X-Robots-Tag "noindex, nofollow"
+        Content-Security-Policy "default-src 'self'; script-src 'self' {$MAGNAT_SCRIPT_HASHES:}; script-src-attr 'none'; style-src 'self' https: 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' https: data:; connect-src 'self' wss://{http.request.host} ws://{http.request.host} ipc: http://ipc.localhost; worker-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+    }
+
+    @native {
+        path /api /api/* /supabase /supabase/*
+        expression `{http.request.header.Origin} in ['tauri://localhost', 'http://tauri.localhost', 'https://tauri.localhost', 'http://localhost:3004']`
+    }
+    header @native {
+        Access-Control-Allow-Origin "{http.request.header.Origin}"
+        Access-Control-Allow-Methods "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS"
+        Access-Control-Allow-Headers "authorization, apikey, content-type, x-client-info, x-supabase-api-version, prefer, range"
+        Access-Control-Expose-Headers "content-disposition, content-range"
+        +Vary Origin
+        defer
+    }
+    route {
+        @nativePreflight {
+            method OPTIONS
+            path /api /api/* /supabase /supabase/*
+            expression `{http.request.header.Origin} in ['tauri://localhost', 'http://tauri.localhost', 'https://tauri.localhost', 'http://localhost:3004']`
+        }
+        respond @nativePreflight 204
+
+        # Prevent an unknown browser origin from opening same-origin Realtime.
+        @foreignRealtime {
+            path /supabase/realtime/v1/websocket
+            expression `{http.request.header.Origin} != '' && !({http.request.header.Origin} in ['http://' + {http.request.host}, 'https://' + {http.request.host}, 'tauri://localhost', 'http://tauri.localhost', 'https://tauri.localhost'])`
+        }
+        respond @foreignRealtime 403
+
+        @api path /api /api/*
+        handle @api {
+            header Cache-Control no-store
+            reverse_proxy backend:3100 {
+                header_up X-Magnat-Peer-IP {args[0]}
+                header_up X-Magnat-Web-Build-Id {$MAGNAT_WEB_BUILD_ID:unknown}
+                header_up X-Magnat-Configured-Origin "{$MAGNAT_SERVER_URL:}"
+                lb_try_duration 5s
+                lb_try_interval 250ms
+            }
+        }
+
+        @supabase path_regexp supabase ^/supabase/(?:auth|rest|storage|functions|graphql)/v1(?:/|$)|^/supabase/realtime/v1/websocket$
+        handle @supabase {
+            uri strip_prefix /supabase
+            header Cache-Control no-store
+            reverse_proxy api-gw:8000 {
+                header_up -X-Magnat-Peer-IP
+                header_up -X-Magnat-Forwarded-Peer
+            }
+        }
+        @supabaseUnknown path /supabase /supabase/*
+        handle @supabaseUnknown {
+            respond 404
+        }
+        handle /runtime-config.json {
+            header Cache-Control no-store
+            file_server
+        }
+        @docs path /docs /docs/*
+        handle @docs {
+            header {
+                Cache-Control no-store
+                Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+            }
+            file_server
+        }
+        handle /editors/* {
+            header {
+                Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' blob:; worker-src 'self' blob:; frame-ancestors 'self'; base-uri 'self'; form-action 'none'"
+                X-Frame-Options SAMEORIGIN
+                Cross-Origin-Embedder-Policy credentialless
+                Cross-Origin-Resource-Policy same-origin
+            }
+            file_server
+        }
+        handle /_nuxt/* {
+            header Cache-Control "public, max-age=31536000, immutable"
+            file_server
+        }
+        handle /auth/qr {
+            header Cache-Control no-store
+            header Referrer-Policy no-referrer
+            rewrite * /index.html
+            file_server
+        }
+        @assets path_regexp assets \.[A-Za-z0-9]{1,12}$
+        handle @assets {
+            file_server
+        }
+        handle {
+            header Cache-Control no-store
+            try_files {path} {path}/index.html /index.html
+            file_server
+        }
+    }
+}
+
+# Published directly for plain HTTP. Incoming peer headers are ignored.
+:3000 {
+    import magnat_web {http.request.remote.host}
+}
+# Internal TLS gateway only. Its proxy overwrites the dedicated peer header.
+:3001 {
+    import magnat_web {http.request.header.X-Magnat-Forwarded-Peer}
+}
