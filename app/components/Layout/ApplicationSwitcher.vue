@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { servicePageTitle } from '~/stores/serviceTabs'
 import ServicePicker from './ServicePicker.vue'
+import WorkspaceNavigation from './WorkspaceNavigation.vue'
 
 const route = useRoute(), tabs = useServiceTabsStore()
 const switcher = ref<HTMLElement | null>(null)
@@ -40,8 +41,9 @@ function measureOverflow() {
   if (!bar || !list || !add || dragging.value) return
   const style = window.getComputedStyle(bar)
   // Measure against the width without the overview button so it can disappear as soon as the tabs fit.
+  const home = bar.querySelector<HTMLElement>('.workspace-home')
   const available = bar.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
-    - parseFloat(style.columnGap) - add.getBoundingClientRect().width
+    - 2 * parseFloat(style.columnGap) - (home?.offsetWidth ?? 0) - add.getBoundingClientRect().width
   overflowing.value = list.scrollWidth > available + 0.5
   if (!overflowing.value) listOpen.value = false
 }
@@ -230,6 +232,7 @@ onBeforeUnmount(() => {
         </section>
       </template>
     </UPopover>
+    <WorkspaceNavigation />
     <ul ref="strip" class="service-tabs" :class="{ 'is-grabbing': dragging || sliding }" aria-label="Открытые вкладки" @pointerdown="beginDrag" @click.capture="guardClick" @dragstart.prevent>
       <li
         v-for="tab in displayedTabs"
@@ -303,6 +306,11 @@ onBeforeUnmount(() => {
   display:flex; flex:none; align-items:center; height:36px; border:1px solid #dce5ef; border-radius:10px; background:#fff; color:#334155;
 }
 .service-tabs li[data-tab-id] { position:relative; width:clamp(136px, 15vw, 168px); user-select:none; }
+.on-home .service-tabs li[data-tab-id] { transition: opacity .16s ease; }
+.on-home .service-tabs li[data-tab-id]:not(:hover, :focus-within, .is-dragging) {
+  opacity: .7;
+  background: #ffffff60;
+}
 .service-tabs li.is-active {
   background:var(--color-magnat-100); border-color:var(--color-magnat-200); color:var(--color-magnat-700);
 }

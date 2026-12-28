@@ -69,14 +69,15 @@ function openNotification(notification: AppNotification) {
       <header ref="topbar" class="home-topbar" :class="{'projects-topbar':hasSidebar,'team-topbar':isTeam||isAccountPage}">
         <div class="home-navigation-context">
           <UButton v-if="hasSidebar" icon="i-lucide-panel-left" color="neutral" variant="ghost" class="project-menu-trigger" :aria-label="sidebarButtonLabel" :aria-expanded="projectMenuOpen" @click="projectMenuOpen = true"/>
-          <WorkspaceNavigation v-if="!isHome" />
           <NuxtLink v-if="isHome" to="/" class="home-brand" aria-label="Главная">
             <BrandIcon :brand="brand" class="home-brand-icon" :class="{ 'home-brand-compact': brand === 'light' }" />
             <span v-if="brand === 'light'" class="home-brand-desktop home-brand-light" aria-hidden="true"><BrandWordmark brand="light" /></span>
             <span v-else class="home-brand-desktop home-brand-magnat" aria-hidden="true"><BrandWordmark brand="magnat" /><span class="home-brand-subtitle">professional</span></span>
           </NuxtLink>
+          <WorkspaceNavigation v-if="!isHome" back />
+          <WorkspaceNavigation v-else-if="!serviceTabs.tabs.length" />
         </div>
-        <ApplicationSwitcher v-if="!isHome" />
+        <ApplicationSwitcher v-if="!isHome || serviceTabs.tabs.length" :class="{ 'on-home': isHome }" />
         <AccountControls class="home-account" @open-entry="openNotification" />
       </header>
       <main :class="isHome ? 'home-center' : 'home-section'" :aria-label="isHome ? 'Приложения' : undefined"><slot /></main>
@@ -102,7 +103,8 @@ function openNotification(notification: AppNotification) {
 @media(max-width:767px){.home-topbar.team-topbar{grid-template-columns:minmax(0,1fr) auto;grid-template-rows:44px auto;gap:8px;padding:6px 16px 10px}.team-topbar>.home-navigation-context{grid-column:1;grid-row:1}.team-topbar>.home-account{grid-column:2;grid-row:1}.team-topbar :deep(.workspace-apps){grid-column:1/-1;grid-row:2}}
 .registry-shell>.home-section{width:100%;max-width:none;min-width:0;padding-inline:24px}.registry-shell .home-navigation-context{min-width:0}@media(max-width:767px){.registry-shell>.home-section{padding-inline:16px}}
 
-.home-topbar > .home-brand,.home-topbar > .home-navigation-context,.home-topbar > .home-account{flex-shrink:0}
+.home-topbar > .home-navigation-context,.home-topbar > .home-account{flex-shrink:0}
+@media (min-width: 768px) { .home-navigation-context .home-brand { margin-right: 10px; } }
 
 .home-shell.workspace-fill{height:100dvh;min-height:0;overflow:hidden}
 .workspace-fill>.home-topbar{flex-shrink:0}

@@ -10,7 +10,7 @@ const emit = defineEmits<{ toggleMenu: []; openEntry: [notification: AppNotifica
 <template>
   <div class="password-header-context">
     <button class="mobile-menu" aria-label="Открыть меню" @click="emit('toggleMenu')"><UIcon name="i-lucide-menu" /></button>
-    <WorkspaceNavigation />
+    <WorkspaceNavigation back />
   </div>
   <ApplicationSwitcher />
   <AccountControls @open-entry="emit('openEntry', $event)" />
