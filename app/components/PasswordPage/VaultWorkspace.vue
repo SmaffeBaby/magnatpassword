@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import WorkspaceBackground from '~/components/Layout/WorkspaceBackground.vue'
 import { defineAsyncComponent } from 'vue'
 import PasswordHeader from './PasswordHeader.vue'
 import BrandLogo from '~/components/Brand/BrandLogo.vue'
@@ -17,7 +18,6 @@ import SubscriptionRenewal from './SubscriptionRenewal.vue'
 import SubscriptionUpcoming from './SubscriptionUpcoming.vue'
 import VaultSwitcher from './VaultSwitcher.vue'
 import PersonAvatar from '~/components/Shared/PersonAvatar.vue'
-import { useScrollTopbar } from '~/composables/shared/useScrollTopbar'
 import WorkspaceSidebar from '~/components/Layout/WorkspaceSidebar.vue'
 import { useVaultWorkspace } from '~/composables/password/useVaultWorkspace'
 const LazyRelationshipExplorer = defineAsyncComponent(() => import('./RelationshipExplorer.vue'))
@@ -108,7 +108,6 @@ const {
   auth,
   shared,
   workspaceId,
-  workspaceName,
   entries,
   categories,
   busy,
@@ -155,13 +154,12 @@ const team=useTeamStore()
 onMounted(()=>team.refreshMe())
 watch(() => [shared.loading, shared.busy, allEntries.value], () => { finance.migrate(); if(props.relationshipWorkspace)relations.migrate() }, { immediate: true })
 const financeController = finance
-const { topbarHidden, resetTopbar } = useScrollTopbar()
-watch(active, () => { if (import.meta.client) resetTopbar() })
 function openStructureVault(id: string) { workspaceId.value = id; select(props.relationshipWorkspace?'relationships':'all') }
 function removeImage(id: string) { form.images = form.images?.filter(image => image.id !== id) }
 </script>
 <template>
   <div :style="embedded ? undefined : sidebarStyle" :class="['vault-shell', { embedded }]">
+    <WorkspaceBackground v-if="!embedded" />
     <WorkspaceSidebar v-if="!embedded" v-model:vault-id="workspaceId" :open="mobileOpen" :section="relationshipWorkspace ? 'ВЗАИМОСВЯЗИ' : financeWorkspace ? 'ФИНАНСЫ' : 'ХРАНИЛИЩЕ'">
       <nav class="vault-nav" aria-label="Хранилище">
         <template v-if="!financeWorkspace && !relationshipWorkspace">
@@ -186,7 +184,7 @@ function removeImage(id: string) { form.images = form.images?.filter(image => im
     </WorkspaceSidebar>
     <button v-if="mobileOpen" class="sidebar-scrim" aria-label="Закрыть меню" @click="mobileOpen = false" />
     <main class="vault-main">
-      <header v-if="!embedded" class="vault-topbar password-topbar" :class="{ 'is-hidden': topbarHidden && !mobileOpen }"><PasswordHeader :workspace-name="workspaceName" :title="title" @toggle-menu="mobileOpen = !mobileOpen" @open-entry="openNotification" /></header>
+      <header v-if="!embedded" class="vault-topbar password-topbar"><PasswordHeader @toggle-menu="mobileOpen = !mobileOpen" @open-entry="openNotification" /></header>
       <div class="vault-content">
         <slot />
         <div v-if="embedded" class="embedded-switcher"><VaultSwitcher v-model="workspaceId" /><NotificationCenter @open-entry="openNotification" /></div>

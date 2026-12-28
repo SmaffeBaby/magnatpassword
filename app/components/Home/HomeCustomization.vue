@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import BackgroundEditor from './BackgroundEditor.vue'
 import type { HomeAppId, HomeAlignment } from '~~/shared/types/home-layout'
 import { homeApps } from '~~/shared/utils/home-layout'
 const home = useHomeLayoutStore()
+const wallpaper = useWorkspaceBackgroundStore()
+const uploading = ref(false)
 const dragged = ref<HomeAppId | null>(null)
 const alignments: { value: HomeAlignment; label: string; icon: string }[] = [
   { value: 'left', label: 'Слева', icon: 'i-lucide-align-left' },
@@ -24,9 +27,10 @@ onBeforeUnmount(() => home.cancel())
 </script>
 
 <template>
- <UModal :open="home.editing" title="Настроить главную" description="Настройте главную страницу. Настройки сохраняются в вашем аккаунте." :dismissible="!home.saving" :ui="{content:'sm:max-w-4xl',body:'min-w-0',footer:'justify-between flex-wrap'}" @update:open="value => { if (!value) home.cancel() }">
+ <UModal :open="home.editing" title="Настроить главную" description="Расположение карточек сохраняется в аккаунте, фон — на этом устройстве." :dismissible="!home.saving" :ui="{content:'sm:max-w-4xl',body:'min-w-0',footer:'justify-between flex-wrap'}" @update:open="value => { if (!value) home.cancel() }">
   <template #body>
    <div class="home-layout-editor" :aria-busy="home.saving">
+    <BackgroundEditor v-model:busy="uploading" />
     <p class="home-editor-help">Перетаскивайте плашки между рядами или используйте стрелки и выбор ряда. Выравнивание задаётся для каждого ряда.</p>
     <fieldset v-for="(row, index) in home.draft.rows" :key="index" class="home-editor-row" :disabled="home.saving || home.loading" @dragover.prevent @drop.prevent="drop(index)">
      <legend>Ряд {{ index + 1 }}</legend>
@@ -47,7 +51,7 @@ onBeforeUnmount(() => home.cancel())
     <UButton v-if="home.conflict" color="neutral" variant="outline" label="Загрузить сохранённый вариант" :loading="home.loading" @click="home.load"/>
    </div>
   </template>
-  <template #footer><UButton icon="i-lucide-rotate-ccw" color="neutral" variant="ghost" label="По умолчанию" :disabled="home.saving || home.loading" @click="home.reset"/><div class="flex gap-2"><UButton label="Отмена" color="neutral" variant="outline" :disabled="home.saving" @click="home.cancel"/><UButton label="Сохранить" :loading="home.saving" :disabled="home.loading" @click="home.save"/></div></template>
+  <template #footer><UButton icon="i-lucide-rotate-ccw" color="neutral" variant="ghost" label="По умолчанию" :disabled="home.saving || home.loading || wallpaper.loading || uploading" @click="home.reset"/><div class="flex gap-2"><UButton label="Отмена" color="neutral" variant="outline" :disabled="home.saving" @click="home.cancel"/><UButton label="Сохранить" :loading="home.saving" :disabled="home.loading || wallpaper.loading || uploading" @click="home.save"/></div></template>
  </UModal>
 </template>
 

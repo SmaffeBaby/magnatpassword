@@ -3,6 +3,7 @@ import type { HomeAppId, HomeLayoutResponse } from '~~/shared/types/home-layout'
 import { copyHomeLayout, defaultHomeLayout, hideHomeCard, moveHomeCard } from '~~/shared/utils/home-layout'
 
 export const useHomeLayoutStore = defineStore('home-layout', () => {
+  const wallpaper = useWorkspaceBackgroundStore()
   const auth = useAuthStore(), vault = useVaultStore(), toast = useToast()
   const layout = ref(defaultHomeLayout()), draft = ref(defaultHomeLayout()), revision = ref(0)
   const editing = ref(false), loading = ref(false), saving = ref(false), ready = ref(false), error = ref(''), conflict = ref(false)
@@ -21,15 +22,26 @@ export const useHomeLayoutStore = defineStore('home-layout', () => {
     finally { if (attempt === generation) loading.value = false }
   }
   function open() { if (ready.value && !loading.value) { draft.value = copyHomeLayout(layout.value); error.value = ''; conflict.value = false; editing.value = true } }
-  function cancel() { if (!saving.value) { editing.value = false; draft.value = copyHomeLayout(layout.value); error.value = ''; conflict.value = false } }
+  function cancel() {
+    if (saving.value) return
+    wallpaper.cancel()
+    editing.value = false
+    draft.value = copyHomeLayout(layout.value)
+    error.value = ''; conflict.value = false
+  }
   async function save() {
     if (!ready.value || loading.value || saving.value || !auth.user || !vault.unlocked) return
     const attempt = generation
     saving.value = true; error.value = ''; conflict.value = false
     try {
-      const result = await sharedRequest<HomeLayoutResponse>('/api/profile/home-layout', { method: 'PUT', body: { layout: copyHomeLayout(draft.value), revision: revision.value } })
+      if (JSON.stringify(copyHomeLayout(layout.value)) !== JSON.stringify(draft.value)) {
+        const result = await sharedRequest<HomeLayoutResponse>('/api/profile/home-layout', { method: 'PUT', body: { layout: copyHomeLayout(draft.value), revision: revision.value } })
+        if (attempt !== generation) return
+        layout.value = result.layout; revision.value = result.revision
+      }
+      await wallpaper.save()
       if (attempt !== generation) return
-      layout.value = result.layout; revision.value = result.revision; editing.value = false
+      editing.value = false
       toast.add({ title: 'Главная страница настроена', color: 'success' })
     } catch (failure: any) {
       if (attempt === generation) { error.value = message(failure); conflict.value = (failure?.statusCode ?? failure?.status) === 409 }
@@ -43,7 +55,11 @@ export const useHomeLayoutStore = defineStore('home-layout', () => {
     if (target < 0 || target >= draft.value.rows.length) return
     const [row] = draft.value.rows.splice(index, 1); draft.value.rows.splice(target, 0, row!)
   }
-  const reset = () => { draft.value = defaultHomeLayout() }
+  function reset() {
+    draft.value = defaultHomeLayout()
+    wallpaper.select(-1)
+    wallpaper.setHomeOnly(false)
+  }
   watch([() => auth.user?.id, () => vault.unlocked], () => {
     generation++; layout.value = defaultHomeLayout(); draft.value = defaultHomeLayout(); revision.value = 0
     editing.value = false; loading.value = false; saving.value = false; ready.value = false; error.value = ''; conflict.value = false
