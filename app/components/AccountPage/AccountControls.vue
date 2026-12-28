@@ -37,6 +37,6 @@ const profileItems = computed(() => [
         <UIcon name="i-lucide-chevron-down" class="password-profile-chevron" />
       </button>
     </UDropdownMenu>
-    <LazyHomeHomeCustomization v-if="home.editing" />
+    <LazyHomeCustomization v-if="home.editing" />
   </div>
 </template>
