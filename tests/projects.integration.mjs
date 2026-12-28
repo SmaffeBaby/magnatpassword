@@ -219,6 +219,25 @@ try {
   await request(editor, '/api/kaban/tasks', 'POST', taskBody, 403)
   const taskPath = `/api/kaban/tasks/${task.id}`
   const savedTask = async () => (await request(viewer, `/api/kaban?project=${id}`)).tasks.find(item => item.id === task.id)
+  const batchPath = `/api/kaban?projects=${id}&summary=`
+  const directory = await request(viewer, batchPath + 'directory')
+  assert.equal(directory.failed, 0)
+  assert.deepEqual(directory.byProject[id].board.stages, board.board.stages)
+  const taskRow = directory.byProject[id].tasks.find(row => row.id === task.id)
+  assert.equal(taskRow.title, taskBody.data.title)
+  assert.equal(taskRow.creatorId, viewer.id)
+  assert.equal('blocks' in taskRow, false)
+  assert.equal('people' in directory.byProject[id], false)
+  assert.deepEqual((await request(viewer, batchPath + 'deadlines')).byProject[id],
+    await request(viewer, `/api/kaban?project=${id}&summary=deadlines`))
+  const partial = await request(viewer, `/api/kaban?projects=${id},${randomUUID()}&summary=planning`)
+  assert.equal(partial.failed, 1)
+  assert.deepEqual(Object.keys(partial.byProject), [id])
+  assert.deepEqual(await request(outsider, batchPath + 'directory'), { byProject: {}, failed: 1 })
+  await request(viewer, batchPath + 'unknown', 'GET', undefined, 400)
+  await request(viewer, `/api/kaban?projects=${id},${id}&summary=directory`, 'GET', undefined, 400)
+  await request(viewer, `/api/kaban?projects=${Array.from({ length: 41 }, () => randomUUID()).join(',')}&summary=planning`, 'GET', undefined, 400)
+
   assert.equal((await savedTask()).startOn ?? '', '')
   const planned = { ...taskBody, revision: (await savedTask()).revision, data: { ...taskBody.data, startOn: '2026-11-19', dueOn: '2026-11-24' } }
   await request(owner, taskPath, 'PUT', planned, 403)

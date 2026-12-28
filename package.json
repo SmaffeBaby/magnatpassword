@@ -36,6 +36,7 @@
     "test:project-documents": "node --env-file=.env tests/project-documents.integration.mjs"
   },
   "dependencies": {
+    "@iconify/vue": "5.0.3",
     "@internationalized/date": "3.12.4",
     "@nuxt/content": "3.16.2",
     "@nuxt/ui": "4.11.3",

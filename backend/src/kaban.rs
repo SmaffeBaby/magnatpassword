@@ -7,9 +7,11 @@ use axum::{
     routing::{get, post, put},
 };
 use chrono::NaiveDate;
+use futures_util::{StreamExt, stream};
 use reqwest::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio::sync::OnceCell;
 use uuid::Uuid;
 
 use crate::{
@@ -700,6 +702,7 @@ async fn marker(State(app): State<App>, user: Account, body: Body) -> ApiResult<
 
 #[derive(Deserialize)]
 struct BoardQuery {
+    projects: Option<String>,
     project: Option<String>,
     vault: Option<String>,
     summary: Option<String>,
@@ -850,18 +853,83 @@ async fn board(
     if vault != "personal" && !vd::uuid_text(vault) {
         return Err(Error(StatusCode::BAD_REQUEST, "Выберите хранилище."));
     }
-    let mut content = if let Some(project) = &query.project {
+    let directory = OnceCell::new();
+    if let Some(ids) = query.projects.as_deref() {
+        let summary = query.summary.as_deref();
+        if query.project.is_some()
+            || query.vault.is_some()
+            || !matches!(summary, Some("deadlines" | "directory" | "planning"))
+        {
+            return Err(Error::invalid());
+        }
+        let projects = batch_projects(ids)?;
+        // Each project still passes through the same actor-scoped RPC as a single board.
+        let (app, directory) = (&app, &directory);
+        let results = stream::iter(projects)
+            .map(|project| async move {
+                let result =
+                    load_board(app, user.id, Some(&project), vault, summary, directory).await;
+                (project, result)
+            })
+            .buffer_unordered(4);
+        tokio::pin!(results);
+        let mut data = serde_json::Map::new();
+        let mut failed = 0;
+        while let Some((project, result)) = results.next().await {
+            match result {
+                Ok(value) => {
+                    data.insert(project, value);
+                }
+                Err(_) => failed += 1,
+            }
+        }
+        return Ok(Json(json!({"byProject": data, "failed": failed})));
+    }
+    load_board(
+        &app,
+        user.id,
+        query.project.as_deref(),
+        vault,
+        query.summary.as_deref(),
+        &directory,
+    )
+    .await
+    .map(Json)
+}
+
+fn batch_projects(ids: &str) -> ApiResult<Vec<String>> {
+    let projects: Vec<_> = ids.split(',').collect();
+    let mut seen = HashSet::new();
+    if projects.len() > 40
+        || projects
+            .iter()
+            .any(|id| !vd::uuid_text(id) || !seen.insert(*id))
+    {
+        return Err(Error::invalid());
+    }
+    Ok(projects.into_iter().map(str::to_owned).collect())
+}
+
+async fn load_board(
+    app: &App,
+    actor: Uuid,
+    project: Option<&str>,
+    vault: &str,
+    summary: Option<&str>,
+    directory: &OnceCell<Value>,
+) -> ApiResult<Value> {
+    let mut content = if let Some(project) = project {
         rpc(
-            &app,
-            user.id,
+            app,
+            actor,
             "kaban_project_load",
             json!({"p_project":project}),
         )
         .await?
     } else {
         rpc(
-            &app,
-            user.id,
+            app,
+            actor,
             "kaban_load",
             json!({"p_vault":(vault!="personal").then_some(vault)}),
         )
@@ -880,7 +948,7 @@ async fn board(
         .unwrap_or_default();
     scope_stages(&mut board, &categories, &mut tasks);
 
-    if query.project.is_some() && query.summary.as_deref() == Some("deadlines") {
+    if project.is_some() && summary == Some("deadlines") {
         let today = (chrono::Utc::now() + chrono::TimeDelta::hours(3))
             .date_naive()
             .to_string();
@@ -893,7 +961,7 @@ async fn board(
         for row in tasks.iter().filter(|row| {
             row["archived"] != true && !done.contains(row["stage_id"].as_str().unwrap_or(""))
         }) {
-            let data = task_data(&app, row)?;
+            let data = task_data(app, row)?;
             if data["dueOn"]
                 .as_str()
                 .is_some_and(|date| date >= today.as_str())
@@ -912,15 +980,31 @@ async fn board(
                 .then_with(|| first["id"].as_str().cmp(&last["id"].as_str()))
         });
         deadlines.truncate(3);
-        return Ok(Json(json!(deadlines)));
+        return Ok(json!(deadlines));
     }
 
-    legacy_categories(&app, user.id, &board, &mut categories).await?;
-    let owner = user.id.to_string();
+    if project.is_some() && summary == Some("directory") {
+        let mut rows = Vec::new();
+        for row in tasks.iter().filter(|row| row["archived"] != true) {
+            let data = task_data(app, row)?;
+            rows.push(json!({
+                "id":row["id"], "stageId":row["stage_id"], "creatorId":row["creator_id"],
+                "participantIds":row["participant_ids"], "updatedAt":row["updated_at"],
+                "createdAt":row["created_at"], "archived":false, "title":data["title"],
+                "description":data["description"], "startOn":data["startOn"], "dueOn":data["dueOn"]
+            }));
+        }
+        return Ok(json!({"board":{"stages":board["stages"]},"tasks":rows}));
+    }
+
+    legacy_categories(app, actor, &board, &mut categories).await?;
+    let owner = actor.to_string();
     let eligible: Vec<String> = if let Some(project) = board["projectId"].as_str() {
-        let result = postgrest::rpc(&app, "list_projects", json!({"p_actor":user.id}))
+        let result = directory.get_or_try_init(|| async {
+            postgrest::rpc(app, "list_projects", json!({"p_actor":actor}))
             .await
-            .map_err(|failure| projects::project_error(&failure.message))?;
+            .map_err(|failure| projects::project_error(&failure.message))
+        }).await?;
         result
             .as_array()
             .into_iter()
@@ -984,9 +1068,9 @@ async fn board(
         Ok(entries)
     };
     let (mut people, assignment, units) = tokio::try_join!(
-        team::by_ids(&app, user.id, &ids),
+        team::by_ids(app, actor, &ids),
         assignment,
-        team::units(&app)
+        team::units(app)
     )?;
     for person in &mut people {
         person["roleIds"] = json!(
@@ -998,7 +1082,7 @@ async fn board(
         );
     }
     let tasks=tasks.iter().map(|row|{
-        let mut value=task_data(&app,row)?;
+        let mut value=task_data(app,row)?;
         let properties=json!({"id":row["id"],"boardId":row["board_id"],"stageId":row["stage_id"],
             "categoryStageIds":row["category_stage_ids"].as_object().cloned().unwrap_or_default(),"creatorId":row["creator_id"],
             "participantIds":row["participant_ids"],"closerIds":row["closer_ids"],"locations":row["locations"],"canEdit":content["canEdit"],
@@ -1014,5 +1098,5 @@ async fn board(
     content["people"] = json!(people);
     content["units"] = json!(units);
     content["tasks"] = json!(tasks);
-    Ok(Json(content))
+    Ok(content)
 }

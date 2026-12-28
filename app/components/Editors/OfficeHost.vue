@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import ProjectDocumentEditor from '../ProjectsPage/ProjectDocumentEditor.vue'
-import OfficeLocationPicker from './OfficeLocationPicker.vue'
+const ProjectDocumentEditor = defineAsyncComponent(() => import('../ProjectsPage/ProjectDocumentEditor.vue'))
+const OfficeLocationPicker = defineAsyncComponent(() => import('./OfficeLocationPicker.vue'))
 
 const office = useOffice(), auth = useAuthStore(), vault = useVaultStore(), tabs = useServiceTabsStore(), route = useRoute()
 watch([() => auth.user?.id, () => vault.unlocked], ([id, unlocked], [previous]) => {

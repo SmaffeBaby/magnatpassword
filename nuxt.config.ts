@@ -1,14 +1,11 @@
 import tailwindcss from '@tailwindcss/vite'
 import { copyFile, mkdir } from 'node:fs/promises'
-import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const webBuildId = process.env.MAGNAT_WEB_BUILD_ID || Date.now().toString(36)
 const native = process.env.MAGNAT_NATIVE === '1'
 const staticWeb = process.env.MAGNAT_STATIC_WEB === '1'
-// Stored user-defined category icons can refer to any icon from the Lucide catalog.
-const staticIcons = staticWeb ? Object.keys(JSON.parse(readFileSync(fileURLToPath(new URL('./node_modules/@iconify-json/lucide/icons.json', import.meta.url)), 'utf8')).icons).map(name => `lucide:${name}`) : []
 const nativeBuildRoot = process.env.MAGNAT_NATIVE_BUILD_ROOT
 const webBuildRoot = !native && process.env.MAGNAT_WEB_BUILD_ROOT
 const swaggerAssetsURL = '/docs/assets'
@@ -42,6 +39,14 @@ export default defineNuxtConfig({
     experimental: { websocket: !staticWeb, openAPI: !native && !staticWeb },
   },
   hooks: {
+    'build:manifest'(manifest) {
+      // The SPA shell is shared by all routes. Leave dynamic imports for their first use.
+      if (staticWeb) {
+        for (const chunk of Object.values(manifest)) {
+          if (chunk.resourceType === 'script') chunk.prefetch = false
+        }
+      }
+    },
     async 'nitro:config'(nitroConfig) {
       if (native || !nitroConfig.dev) return
 
@@ -70,7 +75,7 @@ export default defineNuxtConfig({
     customCollections: [{ prefix: 'magnat', dir: './app/assets/icons' }],
     serverBundle: staticWeb ? false : { collections: ['lucide'] },
     ...(staticWeb ? { provider: 'none' as const } : {}),
-    ...(staticWeb ? { clientBundle: { icons: staticIcons, scan: true, includeCustomCollections: true, sizeLimitKb: 2048 } } : native ? { clientBundle: { scan: true, includeCustomCollections: true } } : {})
+    ...(staticWeb ? { clientBundle: { scan: true, includeCustomCollections: true, sizeLimitKb: 512 } } : native ? { clientBundle: { scan: true, includeCustomCollections: true } } : {})
   },
   routeRules: {
     // Authenticated APIs use validated-account budgets in requireSharedUser.

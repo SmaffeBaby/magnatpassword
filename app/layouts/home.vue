@@ -1,17 +1,18 @@
 <script setup lang="ts">
 import WorkspaceNavigation from '~/components/Layout/WorkspaceNavigation.vue'
 import WorkspaceBackground from '~/components/Layout/WorkspaceBackground.vue'
-import KabanNavigation from '~/components/Kaban/KabanNavigation.vue'
-import MeetingRoomNavigation from '~/components/Layout/MeetingRoomNavigation.vue'
 import ApplicationSwitcher from '~/components/Layout/ApplicationSwitcher.vue'
 import AuthGate from '~/components/Auth/AuthGate.vue'
-import AccountControls from '~/components/AccountPage/AccountControls.vue'
-import ProjectNavigation from '~/components/ProjectsPage/ProjectNavigation.vue'
 import SidebarPanel from '~/components/Layout/SidebarPanel.vue'
 import BrandLogo from '~/components/Brand/BrandLogo.vue'
 import BrandWordmark from '~/components/Brand/BrandWordmark.vue'
 import BrandIcon from '~/components/Brand/BrandIcon.vue'
 import type { AppNotification } from '~~/shared/types/subscriptions'
+
+const KabanNavigation = defineAsyncComponent(() => import('~/components/Kaban/KabanNavigation.vue'))
+const MeetingRoomNavigation = defineAsyncComponent(() => import('~/components/Layout/MeetingRoomNavigation.vue'))
+const AccountControls = defineAsyncComponent(() => import('~/components/AccountPage/AccountControls.vue'))
+const ProjectNavigation = defineAsyncComponent(() => import('~/components/ProjectsPage/ProjectNavigation.vue'))
 
 const route = useRoute()
 const { style: sidebarStyle } = useSidebarSize()

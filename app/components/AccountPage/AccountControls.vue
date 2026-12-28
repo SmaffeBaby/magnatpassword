@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import HomeCustomization from '~/components/Home/HomeCustomization.vue'
 import NotificationCenter from '~/components/Notifications/NotificationCenter.vue'
 import CurrentAccountAvatar from '~/components/AccountPage/CurrentAccountAvatar.vue'
 import type { AppNotification } from '~~/shared/types/subscriptions'
@@ -38,6 +37,6 @@ const profileItems = computed(() => [
         <UIcon name="i-lucide-chevron-down" class="password-profile-chevron" />
       </button>
     </UDropdownMenu>
-    <HomeCustomization />
+    <LazyHomeHomeCustomization v-if="home.editing" />
   </div>
 </template>
