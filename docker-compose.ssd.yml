@@ -1,4 +1,4 @@
-# Opt in via COMPOSE_FILE=docker-compose.yml:docker-compose.ssd.yml in .env.
+# Opt in via COMPOSE_FILE=docker-compose.yml:docker-compose.dev.yml:docker-compose.ssd.yml in .env.
 # Refuse to create a directory on the internal disk when the external SSD is absent.
 services:
   ollama:

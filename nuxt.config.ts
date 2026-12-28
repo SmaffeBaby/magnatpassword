@@ -126,7 +126,7 @@ export default defineNuxtConfig({
     ...(dockerDev ? {
       warmupEntry: false,
       optimizeDeps: { noDiscovery: true, include: ['qrcode'] },
-      server: { watch: { ignored: ['**/public/editors/**'] } },
+      server: { hmr: { protocol: 'wss', clientPort: 3003 }, watch: { ignored: ['**/public/editors/**'] } },
     } : {})
   },
   ignore: ['**/src-tauri/**', ...(dockerDev ? ['**/public/editors/**'] : [])],

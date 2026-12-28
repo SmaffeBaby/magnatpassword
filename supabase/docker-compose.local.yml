@@ -5,6 +5,11 @@
 # files from ./volumes/db.
 
 services:
+  api-gw:
+    ports: !override
+      - 127.0.0.1:${API_GW_HTTP_PORT:-8003}:8000/tcp
+      - 127.0.0.1:${KONG_HTTPS_PORT:-8446}:8443/tcp
+
   imgproxy:
     volumes: !override
       - storage-data:/var/lib/storage

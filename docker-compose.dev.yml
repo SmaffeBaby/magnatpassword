@@ -1,14 +1,27 @@
-# Use after the local HTTPS Compose file.
 services:
-  proxy:
+  backend:
+    image: magnat-password-backend-dev
+    build:
+      target: development
+    init: true
     environment:
-      MAGNAT_APP_UPSTREAM: app:3000
+      CARGO_PROFILE_DEV_INCREMENTAL: "false"
+    volumes:
+      - ./backend/src:/backend/src:ro
+      - ./backend/Cargo.toml:/backend/Cargo.toml:ro
+      - ./backend/Cargo.lock:/backend/Cargo.lock:ro
+      - ./scripts:/backend/scripts:ro
+      - cargo-target:/backend/target
+      - cargo-home:/cargo
   app:
-    env_file: .env
+    ports: !reset []
     image: magnat-password-app-dev
     build:
       target: development
     environment:
+      MAGNAT_SERVER_URL: https://localhost:3003
+      NUXT_SUPABASE_SERVICE_ROLE_KEY: ${NUXT_SUPABASE_SERVICE_ROLE_KEY}
+      NUXT_SHARED_VAULT_KEY: ${NUXT_SHARED_VAULT_KEY:-}
       NUXT_SUPABASE_URL: http://api-gw:8000
       NUXT_RUST_BACKEND_URL: http://backend:3100
       MAGNAT_DOCKER_DEV: '1'
@@ -30,3 +43,25 @@ services:
       - ./nuxt.config.ts:/app/nuxt.config.ts:ro
       - ./content.config.ts:/app/content.config.ts:ro
       - ./tsconfig.json:/app/tsconfig.json:ro
+
+  https:
+    image: haproxy:3.2-alpine
+    restart: unless-stopped
+    depends_on: [proxy]
+    ports:
+      - '127.0.0.1:3003:3003'
+    volumes:
+      - ./deploy/dev/https-entry.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [app]
+    volumes:
+      - ./deploy/dev/Caddyfile:/etc/caddy/Caddyfile:ro
+      - local-tls-data:/data
+      - local-tls-config:/config
+volumes:
+  cargo-target:
+  cargo-home:
+  local-tls-data:
+  local-tls-config:

@@ -2,10 +2,10 @@ import assert from 'node:assert/strict'
 import { randomBytes, randomUUID, createCipheriv, createHmac } from 'node:crypto'
 import { createClient } from '@supabase/supabase-js'
 
-const app = process.env.PROJECT_TEST_APP_URL || 'http://127.0.0.1:3003'
+const app = process.env.PROJECT_TEST_APP_URL || 'https://localhost:3003'
 const database = process.env.PROJECT_TEST_API_URL || 'http://127.0.0.1:8003'
 for (const address of [app, database]) {
-  if (!['localhost', '127.0.0.1', '192.168.10.162'].includes(new URL(address).hostname)) {
+  if (!['localhost', '127.0.0.1'].includes(new URL(address).hostname)) {
     throw new Error('Project fixtures require local services')
   }
 }

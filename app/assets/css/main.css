@@ -341,3 +341,9 @@
 .brand-hover-sweep{position:absolute;inset:0;pointer-events:none;color:var(--brand-hover-color,#000);mask-image:linear-gradient(to right,#000 33.333%,transparent 66.667%);mask-size:300% 100%;mask-position:100% 0;transition:mask-position .65s ease-in-out}
 :is(.brand,.home-brand):is(:hover,:focus-visible) .brand-hover-sweep{mask-position:0 0}
 @media(prefers-reduced-motion:reduce){.brand-hover-sweep{transition:none}}
+
+/* Desktop navigation shares its width with the workspace beside it. */
+@media (min-width: 768px) {
+  .vault-shell > .vault-sidebar { width: var(--navigation-width, 256px); }
+  .vault-shell:not(.embedded, .project-kaban) > .vault-main { margin-left: var(--navigation-width, 256px); }
+}

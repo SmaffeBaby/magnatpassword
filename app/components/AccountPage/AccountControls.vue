@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HomeCustomization from '~/components/Home/HomeCustomization.vue'
 import NotificationCenter from '~/components/Notifications/NotificationCenter.vue'
 import CurrentAccountAvatar from '~/components/AccountPage/CurrentAccountAvatar.vue'
 import type { AppNotification } from '~~/shared/types/subscriptions'
@@ -9,11 +10,13 @@ const native = ref(false)
 onMounted(() => { native.value = isNativeShell() })
 const auth = useAuthStore(), vault = useVaultStore(), team = useTeamStore()
 const name = computed(() => team.me?.person.fullName || auth.user?.email || 'Мой профиль')
+const home = useHomeLayoutStore()
 const profileItems = computed(() => [
   [{ label: name.value, type: 'label' as const }],
   [
     { label: 'Мой профиль', icon: 'i-lucide-user-round-cog', to: '/profile' },
     { label: 'Настройки аккаунта', icon: 'i-lucide-settings', to: '/settings/account' },
+    { label: 'Настроить главную', icon: 'i-lucide-layout-dashboard', disabled: !home.ready || home.loading, onSelect: () => home.open() },
     { label: 'Команда', icon: 'i-lucide-users-round', to: '/team' },
     ...(!native.value ? [{ label: 'Скачать приложение', icon: 'i-lucide-download', to: '/downloads' }] : []),
     { label: 'Копия личного хранилища', icon: 'i-lucide-download', onSelect: () => vault.exportEncrypted() },
@@ -35,5 +38,6 @@ const profileItems = computed(() => [
         <UIcon name="i-lucide-chevron-down" class="password-profile-chevron" />
       </button>
     </UDropdownMenu>
+    <HomeCustomization />
   </div>
 </template>

@@ -3,7 +3,7 @@ import { networkInterfaces } from 'node:os'
 import { randomUUID, randomBytes } from 'node:crypto'
 import { createClient } from '@supabase/supabase-js'
 
-const app = process.env.PROJECT_TEST_APP_URL || 'http://127.0.0.1:3003'
+const app = process.env.PROJECT_TEST_APP_URL || 'https://localhost:3003'
 const api = process.env.PROJECT_TEST_API_URL || 'http://127.0.0.1:8003'
 const localHosts = new Set(['localhost', '127.0.0.1', ...Object.values(networkInterfaces()).flat().map(item => item.address)])
 for (const url of [app, api]) if (!localHosts.has(new URL(url).hostname)) throw new Error('Project fixtures require local services')

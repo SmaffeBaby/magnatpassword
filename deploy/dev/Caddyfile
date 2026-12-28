@@ -1,0 +1,16 @@
+{
+    default_sni localhost
+    skip_install_trust
+    auto_https disable_redirects
+    pki {
+        ca local {
+            name "Magnat Development CA"
+        }
+    }
+}
+
+https://localhost:3003 {
+    tls internal
+    encode zstd gzip
+    reverse_proxy app:3000
+}

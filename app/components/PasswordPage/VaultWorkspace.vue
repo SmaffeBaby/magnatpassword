@@ -24,6 +24,8 @@ const LazyRelationshipExplorer = defineAsyncComponent(() => import('./Relationsh
 const LazySubscriptionFinances = defineAsyncComponent(() => import('./SubscriptionFinances.vue'))
 
 import type { ScopedCategory } from '~~/shared/utils/vault-sources'
+
+const { style: sidebarStyle } = useSidebarSize()
 const props = defineProps<{ embedded?: boolean; mode?: string; financeWorkspace?: boolean; relationshipWorkspace?: boolean }>()
 const {
   renewalOpen, renewalPayment, renewalPaidOn, renewalError, confirmRenewal,
@@ -159,26 +161,26 @@ function openStructureVault(id: string) { workspaceId.value = id; select(props.r
 function removeImage(id: string) { form.images = form.images?.filter(image => image.id !== id) }
 </script>
 <template>
-  <div :class="['vault-shell', { embedded }]">
+  <div :style="embedded ? undefined : sidebarStyle" :class="['vault-shell', { embedded }]">
     <WorkspaceSidebar v-if="!embedded" v-model:vault-id="workspaceId" :open="mobileOpen" :section="relationshipWorkspace ? 'ВЗАИМОСВЯЗИ' : financeWorkspace ? 'ФИНАНСЫ' : 'ХРАНИЛИЩЕ'">
       <nav class="vault-nav" aria-label="Хранилище">
         <template v-if="!financeWorkspace && !relationshipWorkspace">
-        <button :class="{ selected: active === 'all' }" @click="select('all')"><UIcon name="i-lucide-layout-grid" />Все пароли<span class="nav-count">{{ entries.length }}</span></button>
-        <button :class="{ selected: active === 'favorites' }" @click="select('favorites')"><UIcon name="i-lucide-star" />Избранное<span class="nav-count">{{ favorites }}</span></button>
+        <button title="Все пароли" :class="{ selected: active === 'all' }" @click="select('all')"><UIcon name="i-lucide-layout-grid" />Все пароли<span class="nav-count">{{ entries.length }}</span></button>
+        <button title="Избранное" :class="{ selected: active === 'favorites' }" @click="select('favorites')"><UIcon name="i-lucide-star" />Избранное<span class="nav-count">{{ favorites }}</span></button>
 
         </template>
-        <template v-else-if="relationshipWorkspace"><button :class="{selected:!graphMode}" @click="select('relationshipCards')"><UIcon name="i-lucide-layout-grid"/>Карточки</button><button :class="{selected:graphMode}" @click="select('relationships')"><UIcon name="i-lucide-network"/>Карта связей</button></template>
+        <template v-else-if="relationshipWorkspace"><button title="Карточки" :class="{selected:!graphMode}" @click="select('relationshipCards')"><UIcon name="i-lucide-layout-grid"/>Карточки</button><button title="Карта связей" :class="{selected:graphMode}" @click="select('relationships')"><UIcon name="i-lucide-network"/>Карта связей</button></template>
         <template v-else>
-        <button :class="{ selected: calendarMode }" @click="select('subscriptions')"><UIcon name="i-lucide-calendar-days" />Календарь подписок<span class="nav-count">{{ subscriptionCount }}</span></button>
-        <button :class="{ selected: upcomingMode }" @click="select('upcoming')"><UIcon name="i-lucide-clock-3" />Ближайшие подписки</button>
-        <button :class="{ selected: financesMode }" @click="select('finances')"><UIcon name="i-lucide-chart-no-axes-combined" />Финансы</button>
-        <button :class="{ selected: historyMode }" @click="select('history')"><UIcon name="i-lucide-history" />История списаний</button>
+        <button title="Календарь подписок" :class="{ selected: calendarMode }" @click="select('subscriptions')"><UIcon name="i-lucide-calendar-days" />Календарь подписок<span class="nav-count">{{ subscriptionCount }}</span></button>
+        <button title="Ближайшие подписки" :class="{ selected: upcomingMode }" @click="select('upcoming')"><UIcon name="i-lucide-clock-3" />Ближайшие подписки</button>
+        <button title="Финансы" :class="{ selected: financesMode }" @click="select('finances')"><UIcon name="i-lucide-chart-no-axes-combined" />Финансы</button>
+        <button title="История списаний" :class="{ selected: historyMode }" @click="select('history')"><UIcon name="i-lucide-history" />История списаний</button>
         </template>
       </nav>
       <template v-if="!financeWorkspace && !relationshipWorkspace">
-      <div class="sidebar-label category-label"><button class="category-page-link" :class="{selected:categoryMode}" @click="select('categories')">КАТЕГОРИИ</button><button v-if="workspaceId==='all'||canManageCategoryVault(workspaceId)" title="Добавить категорию" aria-label="Добавить категорию" @click="editCategory()"><UIcon name="i-lucide-plus"/></button></div>
+      <div class="sidebar-label category-label"><button class="category-page-link" title="Категории" :class="{selected:categoryMode}" @click="select('categories')"><UIcon class="compact-category-icon" name="i-lucide-folder-tree"/>КАТЕГОРИИ</button><button v-if="workspaceId==='all'||canManageCategoryVault(workspaceId)" title="Добавить категорию" aria-label="Добавить категорию" @click="editCategory()"><UIcon name="i-lucide-plus"/></button></div>
       <CategoryNav :categories="navigationCategories" :folders="passwordFolders" :active="active" :workspace-id="workspaceId" :collapsed="filters.collapsedFolders" :count="categoryCount" @select="selectCategory" @toggle="toggleFolder"/>
-      <button v-if="workspaceId==='all'||canManageCategoryVault(workspaceId)" class="add-category" @click="editCategory()"><UIcon name="i-lucide-plus" />Новая категория</button>
+      <button v-if="workspaceId==='all'||canManageCategoryVault(workspaceId)" title="Добавить категорию" class="add-category" @click="editCategory()"><UIcon name="i-lucide-plus" />Новая категория</button>
       </template>
 
     </WorkspaceSidebar>
