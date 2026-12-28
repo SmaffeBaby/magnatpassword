@@ -9,7 +9,8 @@
     "generate": "nuxt generate",
     "preview": "NITRO_HOST=0.0.0.0 NITRO_PORT=3003 nuxt preview",
     "postinstall": "nuxt prepare",
-    "docker:up": "docker compose up -d --build",
+    "docker:dev": "npm run docker:up",
+    "docker:up": "docker compose up -d",
     "docker:down": "docker compose down",
     "docker:logs": "docker compose logs -f",
     "typecheck": "nuxt typecheck",
@@ -35,6 +36,7 @@
     "test:project-documents": "node --env-file=.env tests/project-documents.integration.mjs"
   },
   "dependencies": {
+    "@iconify/vue": "5.0.3",
     "@internationalized/date": "3.12.4",
     "@nuxt/content": "3.16.2",
     "@nuxt/ui": "4.11.3",

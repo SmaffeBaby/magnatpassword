@@ -13,7 +13,7 @@ const login = await supabase.auth.signInWithPassword({ email, password })
 if (login.error) throw login.error
 const token = login.data.session.access_token
 async function request(path, body) {
-  const response = await fetch('http://127.0.0.1:3003'+path, { method: body ? 'PUT' : 'GET', headers: { Authorization: `Bearer ${token}`, 'Content-Type':'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) })
+  const response = await fetch('https://localhost:3003'+path, { method: body ? 'PUT' : 'GET', headers: { Authorization: `Bearer ${token}`, 'Content-Type':'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) })
   const value = await response.json()
   if (!response.ok) throw Error(value.message || `Import failed: ${response.status}`)
   return value
@@ -56,7 +56,7 @@ const backup = `.local/estimate-import-${projectId}-${Date.now()}.json`
 await fs.writeFile(backup, JSON.stringify(current), { mode:0o600 })
 const result = await request(`/api/projects/${projectId}/estimate`, { revision:current.revision, items, counterparties, details })
 for (const format of ['xlsx','pdf']) for (const target of ['estimate','counterparties']) {
-  const response = await fetch(`http://127.0.0.1:3003/api/projects/${projectId}/estimate-export`, { method:'POST', headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'}, body:JSON.stringify({format,target,view:{hiddenRows:[],hiddenColumns:[]}}) })
+  const response = await fetch(`https://localhost:3003/api/projects/${projectId}/estimate-export`, { method:'POST', headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'}, body:JSON.stringify({format,target,view:{hiddenRows:[],hiddenColumns:[]}}) })
   if (!response.ok) throw Error(`Export check failed: ${response.status}: ${await response.text()}`)
   await fs.writeFile(`.local/${target}-import-check.${format}`,Buffer.from(await response.arrayBuffer()),{mode:0o600})
 }

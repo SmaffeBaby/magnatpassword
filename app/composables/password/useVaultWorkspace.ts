@@ -32,7 +32,7 @@ export function useVaultWorkspace(props: { embedded?: boolean; mode?: string; fi
     set: value => { if (props.embedded) embeddedView.value = value; else filters.workspace.active = value }
   })
   watch([() => route.path, () => route.query.view, () => vault.unlocked], ([path, view, unlocked]) => {
-    if (!props.embedded && unlocked && path === '/password' && typeof view === 'string') filters.workspace.active = view
+    if (!props.embedded && unlocked && path === '/password') filters.workspace.active = typeof view === 'string' ? view : 'all'
   }, { immediate: true })
   watch(() => props.mode, mode => {
     if (props.embedded) embeddedView.value = mode === 'categories' ? 'categories' : 'all'

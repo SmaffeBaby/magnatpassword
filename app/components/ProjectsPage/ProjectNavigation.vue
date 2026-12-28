@@ -2,7 +2,6 @@
 import { canEditProjectSection, canViewProjectSection } from '~~/shared/utils/project-permissions'
 import { projectTaskSection, projectTaskNavigation } from '~~/shared/utils/project-task-planning'
 import ProjectBoardNavigation from '../Kaban/ProjectBoardNavigation.vue'
-import BrandLogo from '~/components/Brand/BrandLogo.vue'
 import { projectStages } from '~~/shared/utils/project-dashboard'
 
 const props=defineProps<{registry?:boolean}>()
@@ -47,33 +46,31 @@ const projectLinks = computed(() => project.value ? [
 
 <template>
   <div class="projects-navigation">
-    <div class="projects-navigation-brand" @click="emit('navigate')"><BrandLogo/></div>
     <template v-if="access.data.value?.allowed">
       <nav class="projects-navigation-group" :aria-label="registry?'Разделы реестра договоров':'Разделы проектов'">
-        <NuxtLink v-for="link in directoryLinks" :key="link.tab" :to="link.to" :aria-current="!route.params.id && directoryTab === link.tab ? 'page' : undefined" @click="emit('navigate')"><UIcon :name="link.icon"/><span>{{ link.label }}</span></NuxtLink>
+        <NuxtLink v-for="link in directoryLinks" :key="link.tab" :title="link.label" :to="link.to" :aria-current="!route.params.id && directoryTab === link.tab ? 'page' : undefined" @click="emit('navigate')"><UIcon :name="link.icon"/><span>{{ link.label }}</span></NuxtLink>
       </nav>
       <nav v-if="project" class="projects-navigation-group project-navigation-stages" aria-label="Разделы открытого проекта">
         <p class="projects-navigation-label">ТЕКУЩИЙ ПРОЕКТ</p>
         <h2 :title="project.name">{{ project.name }}</h2>
         <template v-for="link in projectLinks" :key="link.to">
           <template v-if="link.to === tasksPath">
-            <button type="button" class="project-tasks-toggle" :class="{ active: inTasks }" :aria-expanded="tasksOpen" :aria-controls="taskLinksId" @click="tasksOpen = !tasksOpen"><UIcon :name="link.icon" /><span>{{ link.label }}</span><UIcon name="i-lucide-chevron-down" class="task-chevron" /></button>
+            <button type="button" class="project-tasks-toggle" :title="link.label" :class="{ active: inTasks }" :aria-expanded="tasksOpen" :aria-controls="taskLinksId" @click="tasksOpen = !tasksOpen"><UIcon :name="link.icon" /><span>{{ link.label }}</span><UIcon name="i-lucide-chevron-down" class="task-chevron" /></button>
             <div v-show="tasksOpen" :id="taskLinksId" class="project-task-links">
-              <NuxtLink v-for="view in projectTaskNavigation" :key="view.value" :to="taskLink(view.value)" :aria-current-value="inTasks && taskView === view.value ? 'page' : 'false'" @click="emit('navigate')"><UIcon :name="view.icon" /><span>{{ view.label }}</span></NuxtLink>
-              <NuxtLink v-if="canEditProjectSection(project, 'tasks')" :to="taskLink(inTasks ? taskView : 'board', true)" aria-current-value="false" @click="emit('navigate')"><UIcon name="i-lucide-plus" /><span>Добавить задачу</span></NuxtLink>
+              <NuxtLink v-for="view in projectTaskNavigation" :key="view.value" :title="view.label" :to="taskLink(view.value)" :aria-current-value="inTasks && taskView === view.value ? 'page' : 'false'" @click="emit('navigate')"><UIcon :name="view.icon" /><span>{{ view.label }}</span></NuxtLink>
+              <NuxtLink v-if="canEditProjectSection(project, 'tasks')" :to="taskLink(inTasks ? taskView : 'board', true)" aria-current-value="false" title="Добавить задачу" @click="emit('navigate')"><UIcon name="i-lucide-plus" /><span>Добавить задачу</span></NuxtLink>
             </div>
           </template>
-          <NuxtLink v-else :to="link.to" :aria-current="route.path.replace(/\/$/, '') === link.to ? 'page' : undefined" @click="emit('navigate')"><UIcon :name="link.icon"/><span>{{ link.label }}</span><small v-if="link.number">{{ link.number }}</small></NuxtLink>
+          <NuxtLink v-else :title="link.label" :to="link.to" :aria-current="route.path.replace(/\/$/, '') === link.to ? 'page' : undefined" @click="emit('navigate')"><UIcon :name="link.icon"/><span>{{ link.label }}</span><small v-if="link.number">{{ link.number }}</small></NuxtLink>
         </template>
       </nav>
       <ProjectBoardNavigation v-if="project && canViewProjectSection(project, 'tasks') && inTasks && taskView === 'board'" @navigate="emit('navigate')"/>
     </template>
-    <div class="projects-navigation-bottom"><NuxtLink to="/" @click="emit('navigate')"><UIcon name="i-lucide-arrow-left"/>К приложениям</NuxtLink></div>
   </div>
 </template>
 
 <style scoped>
-.projects-navigation{min-height:100%;display:flex;flex-direction:column;padding:28px 16px 18px;gap:28px}.projects-navigation-brand{padding:0 10px 6px}.projects-navigation-brand :deep(.brand){font-size:19px}.projects-navigation-group{display:flex;flex-direction:column;gap:5px}.projects-navigation-label{font-size:9px;font-weight:600;letter-spacing:1.4px;color:#9aa7b7;padding:0 12px;margin-bottom:10px}.projects-navigation-group a,.projects-navigation-bottom a{display:flex;align-items:center;gap:11px;padding:12px;border-radius:10px;font-size:13px;font-weight:500;line-height:1.5;text-align:left;justify-content:flex-start;color:#8292a8;transition:background .15s,color .15s}.projects-navigation-group a>.iconify,.projects-navigation-bottom .iconify{font-size:19px;width:19px;height:19px;flex:0 0 19px}.projects-navigation-group a>span:not(.iconify){flex:1;min-width:0}.projects-navigation-group a>small{font-size:10px;color:#a5afbd;font-variant-numeric:tabular-nums}.projects-navigation-group a:hover,.projects-navigation-bottom a:hover{background:#f3f5f9;color:#475569}.projects-navigation-group a[aria-current=page]{background:color-mix(in srgb,var(--ui-primary) 8%,white);color:var(--ui-primary);font-weight:600}.projects-navigation-group a[aria-current=page]>small{color:inherit;opacity:.65}.project-navigation-stages{border-top:1px solid #e8edf3;padding-top:24px}.project-navigation-stages h2{padding:0 12px;margin:-2px 0 12px;color:#475569;font-size:14px;font-weight:600;line-height:1.6;overflow-wrap:anywhere}.projects-navigation-bottom{margin-top:auto;padding-top:20px;border-top:1px solid #e8edf3}.projects-navigation-bottom a{font-size:12px}
+.projects-navigation{display:flex;flex-direction:column;padding:28px 16px 18px;gap:28px}.projects-navigation-group{display:flex;flex-direction:column;gap:5px}.projects-navigation-label{font-size:9px;font-weight:600;letter-spacing:1.4px;color:#9aa7b7;padding:0 12px;margin-bottom:10px}.projects-navigation-group a{display:flex;align-items:center;gap:11px;padding:12px;border-radius:10px;font-size:13px;font-weight:500;line-height:1.5;text-align:left;justify-content:flex-start;color:#8292a8;transition:background .15s,color .15s}.projects-navigation-group a>.iconify{font-size:19px;width:19px;height:19px;flex:0 0 19px}.projects-navigation-group a>span:not(.iconify){flex:1;min-width:0}.projects-navigation-group a>small{font-size:10px;color:#a5afbd;font-variant-numeric:tabular-nums}.projects-navigation-group a:hover{background:#f3f5f9;color:#475569}.projects-navigation-group a[aria-current=page]{background:color-mix(in srgb,var(--ui-primary) 8%,white);color:var(--ui-primary);font-weight:600}.projects-navigation-group a[aria-current=page]>small{color:inherit;opacity:.65}.project-navigation-stages{border-top:1px solid #e8edf3;padding-top:24px}.project-navigation-stages h2{padding:0 12px;margin:-2px 0 12px;color:#475569;font-size:14px;font-weight:600;line-height:1.6;overflow-wrap:anywhere}
 .project-tasks-toggle{display:flex;align-items:center;gap:11px;padding:12px;border-radius:10px;font-size:13px;font-weight:500;line-height:1.5;text-align:left;color:#8292a8}
 .project-tasks-toggle span:not(.iconify){flex:1}.project-tasks-toggle .iconify{width:19px;height:19px;flex-shrink:0}
 .project-tasks-toggle:hover,.project-tasks-toggle.active{background:#f3f5f9;color:var(--ui-primary)}

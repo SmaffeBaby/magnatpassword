@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import BackgroundEditor from './BackgroundEditor.vue'
 import type { HomeAppId, HomeAlignment } from '~~/shared/types/home-layout'
 import { homeApps } from '~~/shared/utils/home-layout'
 const home = useHomeLayoutStore()
+const wallpaper = useWorkspaceBackgroundStore()
+const uploading = ref(false)
 const dragged = ref<HomeAppId | null>(null)
 const alignments: { value: HomeAlignment; label: string; icon: string }[] = [
   { value: 'left', label: 'Слева', icon: 'i-lucide-align-left' },
@@ -24,10 +27,10 @@ onBeforeUnmount(() => home.cancel())
 </script>
 
 <template>
- <UButton icon="i-lucide-layout-dashboard" color="neutral" variant="ghost" class="home-customize-trigger" label="Настроить главную" :disabled="!home.ready || home.loading" @click="home.open"/>
- <UModal :open="home.editing" title="Настроить главную" description="Настройте главную страницу. Настройки сохраняются в вашем аккаунте." :dismissible="!home.saving" :ui="{content:'sm:max-w-4xl',body:'min-w-0',footer:'justify-between flex-wrap'}" @update:open="value => { if (!value) home.cancel() }">
+ <UModal :open="home.editing" title="Настроить главную" description="Расположение карточек сохраняется в аккаунте, фон — на этом устройстве." :dismissible="!home.saving" :ui="{content:'sm:max-w-4xl',body:'min-w-0',footer:'justify-between flex-wrap'}" @update:open="value => { if (!value) home.cancel() }">
   <template #body>
    <div class="home-layout-editor" :aria-busy="home.saving">
+    <BackgroundEditor v-model:busy="uploading" />
     <p class="home-editor-help">Перетаскивайте плашки между рядами или используйте стрелки и выбор ряда. Выравнивание задаётся для каждого ряда.</p>
     <fieldset v-for="(row, index) in home.draft.rows" :key="index" class="home-editor-row" :disabled="home.saving || home.loading" @dragover.prevent @drop.prevent="drop(index)">
      <legend>Ряд {{ index + 1 }}</legend>
@@ -48,10 +51,10 @@ onBeforeUnmount(() => home.cancel())
     <UButton v-if="home.conflict" color="neutral" variant="outline" label="Загрузить сохранённый вариант" :loading="home.loading" @click="home.load"/>
    </div>
   </template>
-  <template #footer><UButton icon="i-lucide-rotate-ccw" color="neutral" variant="ghost" label="По умолчанию" :disabled="home.saving || home.loading" @click="home.reset"/><div class="flex gap-2"><UButton label="Отмена" color="neutral" variant="outline" :disabled="home.saving" @click="home.cancel"/><UButton label="Сохранить" :loading="home.saving" :disabled="home.loading" @click="home.save"/></div></template>
+  <template #footer><UButton icon="i-lucide-rotate-ccw" color="neutral" variant="ghost" label="По умолчанию" :disabled="home.saving || home.loading || wallpaper.loading || uploading" @click="home.reset"/><div class="flex gap-2"><UButton label="Отмена" color="neutral" variant="outline" :disabled="home.saving" @click="home.cancel"/><UButton label="Сохранить" :loading="home.saving" :disabled="home.loading || wallpaper.loading || uploading" @click="home.save"/></div></template>
  </UModal>
 </template>
 
 <style scoped>
-.home-layout-editor{display:flex;flex-direction:column;gap:20px}.home-editor-help{font-size:13px;line-height:1.7;color:#64748b}.home-editor-row{min-width:0;border:1px solid #e2e8f0;border-radius:20px;padding:12px 16px 16px;background:#f8fafc99}.home-editor-row legend{padding:0 8px;font-size:13px;font-weight:600;color:#475569}.home-row-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;flex-wrap:wrap}.home-alignments{display:flex;gap:2px;padding:3px;border:1px solid #e2e8f0;border-radius:10px;background:#fff}.home-editor-cards{display:flex;flex-wrap:wrap;gap:12px;min-height:36px}.align-left{justify-content:flex-start}.align-center{justify-content:center}.align-right{justify-content:flex-end}.home-editor-card{flex:0 1 228px;min-width:0;width:100%;padding:12px;border:1px solid #e2e8f0;border-radius:14px;background:#fff;box-shadow:0 4px 12px #0f172a04;cursor:grab}.home-editor-card:active{cursor:grabbing}.home-editor-card.is-dragged{opacity:.45}.home-editor-card-heading{display:flex;align-items:center;gap:8px;color:#334155;font-size:13px}.home-editor-card-heading strong{flex:1;min-width:0}.home-drag-handle{color:#94a3b8}.home-card-position{display:flex;align-items:center;gap:6px;margin-top:12px}.home-card-position :deep([role=combobox]){flex:1;min-width:0}.home-card-access{font-size:11px;color:#94a3b8;margin-top:8px}.home-hidden-apps h3{font-weight:600;font-size:14px}.home-hidden-apps p{font-size:12px;color:#64748b;margin:4px 0 12px}.home-new-row{display:flex;align-items:center;justify-content:center;gap:8px;padding:20px;border:1px dashed #94a3b8;border-radius:14px;font-size:13px;color:#64748b}.home-editor-row:disabled{opacity:.6}@media(max-width:600px){.home-editor-card{flex-basis:100%}.home-row-toolbar{gap:8px}.home-alignments :deep(button){font-size:11px;padding-inline:7px}.home-editor-row{padding-inline:10px}.home-customize-trigger :deep(.truncate){max-width:0;overflow:hidden}.home-customize-trigger{gap:0}}
+.home-layout-editor{display:flex;flex-direction:column;gap:20px}.home-editor-help{font-size:13px;line-height:1.7;color:#64748b}.home-editor-row{min-width:0;border:1px solid #e2e8f0;border-radius:20px;padding:12px 16px 16px;background:#f8fafc99}.home-editor-row legend{padding:0 8px;font-size:13px;font-weight:600;color:#475569}.home-row-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;flex-wrap:wrap}.home-alignments{display:flex;gap:2px;padding:3px;border:1px solid #e2e8f0;border-radius:10px;background:#fff}.home-editor-cards{display:flex;flex-wrap:wrap;gap:12px;min-height:36px}.align-left{justify-content:flex-start}.align-center{justify-content:center}.align-right{justify-content:flex-end}.home-editor-card{flex:0 1 228px;min-width:0;width:100%;padding:12px;border:1px solid #e2e8f0;border-radius:14px;background:#fff;box-shadow:0 4px 12px #0f172a04;cursor:grab}.home-editor-card:active{cursor:grabbing}.home-editor-card.is-dragged{opacity:.45}.home-editor-card-heading{display:flex;align-items:center;gap:8px;color:#334155;font-size:13px}.home-editor-card-heading strong{flex:1;min-width:0}.home-drag-handle{color:#94a3b8}.home-card-position{display:flex;align-items:center;gap:6px;margin-top:12px}.home-card-position :deep([role=combobox]){flex:1;min-width:0}.home-card-access{font-size:11px;color:#94a3b8;margin-top:8px}.home-hidden-apps h3{font-weight:600;font-size:14px}.home-hidden-apps p{font-size:12px;color:#64748b;margin:4px 0 12px}.home-new-row{display:flex;align-items:center;justify-content:center;gap:8px;padding:20px;border:1px dashed #94a3b8;border-radius:14px;font-size:13px;color:#64748b}.home-editor-row:disabled{opacity:.6}@media(max-width:600px){.home-editor-card{flex-basis:100%}.home-row-toolbar{gap:8px}.home-alignments :deep(button){font-size:11px;padding-inline:7px}.home-editor-row{padding-inline:10px}}
 </style>

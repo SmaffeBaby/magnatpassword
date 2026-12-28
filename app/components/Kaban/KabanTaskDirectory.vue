@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { KabanWorkspace } from '~~/shared/types/kaban'
+import type { DirectoryBoard } from '~~/shared/utils/kaban-task-directory'
 import type { Project } from '~~/shared/types/projects'
 import type { ProjectTaskListMode } from '~~/shared/utils/project-task-planning'
 import { filterKabanTaskRows } from '~~/shared/utils/kaban-task-directory'
@@ -9,7 +9,7 @@ import KabanTaskDeadline from './KabanTaskDeadline.vue'
 type TaskProject = Pick<Project, 'id' | 'name'>
 const props = defineProps<{
   mode: ProjectTaskListMode
-  boards: { project: TaskProject; workspace: KabanWorkspace }[]
+  boards: { project: TaskProject; workspace: DirectoryBoard }[]
   projects?: TaskProject[]
   projectId?: string
   loading?: boolean

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID, pbkdf2Sync, createCipheriv } from 'node:crypto'
 import { createClient } from '@supabase/supabase-js'
-const app = process.argv[2] || process.env.SHARED_TEST_APP_URL || 'http://127.0.0.1:3003'
+const app = process.argv[2] || process.env.SHARED_TEST_APP_URL || 'https://localhost:3003'
 const api = process.env.NUXT_SUPABASE_URL || 'http://127.0.0.1:8003'
-if (!['localhost', '127.0.0.1'].includes(new URL(api).hostname) || !['localhost', '127.0.0.1', '192.168.10.162'].includes(new URL(app).hostname)) throw new Error('Integration fixtures are restricted to local services')
+if (!['localhost', '127.0.0.1'].includes(new URL(api).hostname) || !['localhost', '127.0.0.1'].includes(new URL(app).hostname)) throw new Error('Integration fixtures are restricted to local services')
 const service = createClient(api, process.env.NUXT_SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } })
 const run = randomUUID(), users = []
 let checks = 0

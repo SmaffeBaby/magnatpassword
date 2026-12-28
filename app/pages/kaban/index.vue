@@ -3,7 +3,6 @@ import { canViewProjectSection } from '~~/shared/utils/project-permissions'
 import {useQuery,useQueryClient} from '@tanstack/vue-query'
 import {projectTaskView,projectTaskViews} from '~~/shared/utils/project-task-planning'
 import {todayDate} from '~~/shared/utils/subscriptions'
-import type {KabanTaskDeadlinePreview,KabanWorkspace} from '~~/shared/types/kaban'
 import KabanProjectCard from '~/components/Kaban/KabanProjectCard.vue'
 import KabanProjectPlanning from '~/components/Kaban/KabanProjectPlanning.vue'
 import KabanTaskDirectory from '~/components/Kaban/KabanTaskDirectory.vue'
@@ -17,38 +16,48 @@ const planningMode=computed(()=>{const view=projectTaskView(route.query.view);re
 const mode=computed(()=>planningMode.value??(route.query.view==='mine'?'mine':route.query.view==='all'?'all':'projects'))
 const taskProjects=computed(()=>(projects.data.value??[]).filter(p=>canViewProjectSection(p,'tasks')&&!p.profile?.archived))
 const visible=computed(()=>taskProjects.value.filter(p=>(folder.value==='all'||p.folderId===folder.value)&&p.name.toLocaleLowerCase('ru').includes(search.value.trim().toLocaleLowerCase('ru'))))
-const boardProjects=computed(()=>planningMode.value?taskProjects.value:visible.value)
 const {selectedProjects}=toRefs(useSavedFilters(() => `kaban-planning-projects:${planningMode.value ?? 'board'}`, {selectedProjects:[] as string[]}))
 const planningProjectOptions=computed(()=>taskProjects.value.map(project=>({label:project.name,value:project.id})).sort((a,b)=>a.label.localeCompare(b.label,'ru')))
-const boardQueryKey=computed(()=>['account',auth.user?.id,'kaban-project-tasks',boardProjects.value.map(p=>p.id).sort().join(',')])
-const boards=useQuery({queryKey:boardQueryKey,enabled:computed(()=>!!auth.user&&mode.value!=='projects'&&access.data.value?.allowed===true&&!projects.isPending.value),queryFn:async({signal})=>{
- const results=await Promise.allSettled(boardProjects.value.map(async p=>({project:p,workspace:await sharedRequest<KabanWorkspace>(`/api/kaban?project=${p.id}`,{signal})})))
- return {boards:results.flatMap(r=>r.status==='fulfilled'?[r.value]:[]),failed:results.filter(r=>r.status==='rejected').length}
-},retry:false,refetchInterval:30000})
-const deadlineProjectIds = computed(() => taskProjects.value.filter(project => project.taskCount !== 0).map(project => project.id).sort())
+const boardProjects = computed(() => {
+  if (!planningMode.value) return visible.value
+  const selected = new Set(selectedProjects.value)
+  return selected.size ? taskProjects.value.filter(project => selected.has(project.id)) : taskProjects.value
+})
+const boardQueryKey = computed(() => [
+  'account', auth.user?.id, 'kaban-project-tasks', planningMode.value ? 'planning' : 'directory',
+  boardProjects.value.map(project => project.id).sort()
+] as const)
+const boards = useQuery({
+  queryKey: boardQueryKey,
+  enabled: computed(() => !!auth.user && mode.value !== 'projects' && access.data.value?.allowed === true && !projects.isPending.value),
+  queryFn: ({ queryKey: [, , , summary, ids], signal }) =>
+    loadProjectBoards(ids, summary, signal),
+  retry: false,
+  refetchInterval: 30_000
+})
+const deadlineProjectIds = computed(() => visible.value.filter(project => project.taskCount !== 0).map(project => project.id).sort())
 const deadlineQueryKey = computed(() => ['account', auth.user?.id, 'kaban-project-deadlines', deadlineProjectIds.value] as const)
 const deadlines = useQuery({
   queryKey: deadlineQueryKey,
   enabled: computed(() => !!auth.user && mode.value === 'projects' && access.data.value?.allowed === true && deadlineProjectIds.value.length > 0),
-  queryFn: async ({ queryKey: [, , , ids], signal }) => {
-    const results = await Promise.allSettled(ids.map(async id => [
-      id,
-      await sharedRequest<KabanTaskDeadlinePreview[]>(`/api/kaban?project=${id}&summary=deadlines`, { signal })
-    ] as const))
-    return {
-      byProject: Object.fromEntries(results.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])),
-      failed: results.some(result => result.status === 'rejected')
-    }
-  },
+  queryFn: ({ queryKey: [, , , ids], signal }) =>
+    loadProjectBoards(ids, 'deadlines', signal),
   retry: false,
   refetchInterval: 30_000
 })
-const planningBoards=computed(()=>{
- const current=new Map(taskProjects.value.map(project=>[project.id,project]))
- return (boards.data.value?.boards??[]).flatMap(entry=>{
-  const project=current.get(entry.project.id)
-  return project&&(!selectedProjects.value.length||selectedProjects.value.includes(project.id))?[{...entry,project}]:[]
- })
+function projectEntries<T>(byProject: Record<string, T>) {
+  return boardProjects.value.flatMap(project => {
+    const workspace = byProject[project.id]
+    return workspace ? [{ project, workspace }] : []
+  })
+}
+const planningBoards = computed(() => {
+  const data = boards.data.value
+  return data?.summary === 'planning' ? projectEntries(data.byProject) : []
+})
+const directoryBoards = computed(() => {
+  const data = boards.data.value
+  return data?.summary === 'directory' ? projectEntries(data.byProject) : []
 })
 watch(taskProjects,items=>{if(projects.data.value)selectedProjects.value=selectedProjects.value.filter(id=>items.some(item=>item.id===id))})
 async function refreshBoards(){
@@ -99,7 +108,7 @@ onBeforeUnmount(() => clearInterval(dateTimer))
   <p v-if="!taskProjects.length && !projects.isPending.value && !projects.error.value">Нет доступных проектов с задачами.</p>
   <KabanProjectPlanning v-if="!projects.error.value && planningBoards.length" :mode="planningMode" :boards="planningBoards" :reload="refreshBoards"/>
 </template>
-<KabanTaskDirectory v-else-if="mode === 'mine' || mode === 'all'" :mode="mode" :boards="boards.data.value?.boards ?? []" :projects="visible" :loading="boards.isPending.value">
+<KabanTaskDirectory v-else-if="mode === 'mine' || mode === 'all'" :mode="mode" :boards="directoryBoards" :projects="visible" :loading="boards.isPending.value">
   <UAlert v-if="boards.error.value||boards.data.value?.failed" color="error" title="Часть досок не удалось загрузить" :actions="[{label:'Повторить',onClick:()=>boards.refetch()}]" class="mb-5"/>
 </KabanTaskDirectory>
 </template></section></template>
