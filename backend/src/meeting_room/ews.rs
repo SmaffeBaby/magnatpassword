@@ -133,9 +133,37 @@ fn moscow(value: &str) -> Option<NaiveDateTime> {
         .checked_add_signed(Duration::hours(3))
 }
 
+// Beseda probes the room mailbox separately from its regular CalendarView poll.
+fn resolve_room(request: Node) -> Response {
+    let op = "ResolveNames";
+    let address = request
+        .children()
+        .find(|node| node.has_tag_name((M, "UnresolvedEntry")))
+        .and_then(|node| node.text())
+        .unwrap_or_default()
+        .trim();
+    let email = address
+        .split_once(':')
+        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("smtp"))
+        .map_or(address, |(_, email)| email);
+    if !email.eq_ignore_ascii_case(ROOM) {
+        return response(op, message(op, "ErrorNameResolutionNoResults", ""));
+    }
+    let result = format!(
+        r#"<m:ResolutionSet TotalItemsInView="1" IncludesLastItemInRange="true">
+            <t:Resolution><t:Mailbox>
+                <t:Name>Переговорная</t:Name><t:EmailAddress>{ROOM}</t:EmailAddress>
+                <t:RoutingType>SMTP</t:RoutingType><t:MailboxType>Mailbox</t:MailboxType>
+            </t:Mailbox></t:Resolution>
+        </m:ResolutionSet>"#
+    );
+    response(op, message(op, "NoError", &result))
+}
+
 fn render(request: Node, rows: &[Meeting]) -> Response {
     let op = request.tag_name().name();
     match op {
+        "ResolveNames" => resolve_room(request),
         "GetFolder" if room_folder(request) => response(
             op,
             message(
@@ -352,6 +380,32 @@ mod tests {
                     .await
                     .contains("TotalItemsInView=\"0\"")
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn resolves_only_the_configured_room() {
+        for address in [
+            ROOM,
+            "SMTP:ROOM@magnat.local",
+            "other@magnat.local",
+            "room",
+            "",
+        ] {
+            let xml = call(&format!(
+                r#"<m:ResolveNames SearchScope="ActiveDirectory"><m:UnresolvedEntry>{address}</m:UnresolvedEntry></m:ResolveNames>"#
+            ), &[]).await;
+            let doc = Document::parse(&xml).unwrap();
+            let email = doc
+                .descendants()
+                .find(|node| node.has_tag_name((T, "EmailAddress")));
+            if address == ROOM || address.starts_with("SMTP:") {
+                assert_eq!(email.and_then(|node| node.text()), Some(ROOM));
+                assert!(xml.contains("NoError"));
+            } else {
+                assert!(email.is_none());
+                assert!(xml.contains("ErrorNameResolutionNoResults"));
+            }
         }
     }
 
