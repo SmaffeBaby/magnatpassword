@@ -71,6 +71,7 @@ struct App {
     redis: ConnectionManager,
     releases: PathBuf,
     release_token: String,
+    room_display_token: String,
     vault_key: Option<[u8; 32]>,
     server_origin: Option<String>,
 }
@@ -301,6 +302,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .unwrap_or_default()
             .into(),
         release_token: env::var("NUXT_RELEASES_BUILD_TOKEN").unwrap_or_default(),
+        room_display_token: env::var("MAGNAT_ROOM_DISPLAY_TOKEN").unwrap_or_default(),
         vault_key: env::var("NUXT_SHARED_VAULT_KEY")
             .ok()
             .and_then(|value| crypto::master_key(&value)),
