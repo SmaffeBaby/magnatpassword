@@ -1,3 +1,4 @@
+mod ews;
 use std::collections::{HashMap, HashSet};
 
 use axum::{
@@ -25,6 +26,10 @@ const MAX_FILE: usize = 10 * 1024 * 1024;
 pub(crate) fn routes() -> Router<App> {
     Router::new()
         .route("/api/meeting-room", get(list))
+        .route(
+            "/api/meeting-room/EWS/Exchange.asmx",
+            post(ews::calendar).layer(DefaultBodyLimit::max(65536)),
+        )
         .route("/api/meeting-room/{id}", get(detail).delete(remove))
         .route("/api/meeting-room/{id}/file", get(file))
         .merge(
